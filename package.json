@@ -1,0 +1,59 @@
+{
+  "name": "smart-gym-management-system",
+  "version": "1.0.0",
+  "description": "Smart Gym Management System desktop application built with Electron, SQLite, and Gemini AI",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder",
+    "rebuild": "electron-rebuild -w better-sqlite3",
+    "postinstall": "electron-rebuild -w better-sqlite3"
+  },
+  "build": {
+    "appId": "com.smartgym.management",
+    "productName": "Smart Gym",
+    "npmRebuild": false,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "**/*",
+      "!gym.db*",
+      "!settings.json",
+      "!.env",
+      "!dist/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Utility"
+    }
+  },
+  "dependencies": {
+    "@google/genai": "^1.0.0",
+    "better-sqlite3": "^13.2.0",
+    "chart.js": "^4.6.2",
+    "dotenv": "^16.5.0",
+    "serialport": "^13.0.0"
+  },
+  "devDependencies": {
+    "@electron/rebuild": "^4.2.1",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  }
+}

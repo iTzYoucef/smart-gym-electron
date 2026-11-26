@@ -1,0 +1,18 @@
+# المكتبات الضخمة
+node_modules/
+dist/
+build/
+out/
+
+# مفاتيح الـ API والأسرار
+.env
+.env.local
+
+# قاعدة البيانات والصور التجريبية
+*.db
+*.db-journal
+member_photos/
+
+# ملفات النظام
+.DS_Store
+Thumbs.db

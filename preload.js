@@ -1,0 +1,66 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('gymAPI', {
+  // ── App & Settings ─────────────────────────────
+  getAppInfo:       ()       => ipcRenderer.invoke('app:get-info'),
+  getApiKeyStatus:  ()       => ipcRenderer.invoke('settings:get-api-key-status'),
+  saveApiKey:       (apiKey) => ipcRenderer.invoke('settings:save-api-key', apiKey),
+
+  // ── Dashboard ──────────────────────────────────
+  getDashboardStats:   () => ipcRenderer.invoke('dashboard:get-stats'),
+  getRevenueChart:     () => ipcRenderer.invoke('dashboard:get-revenue-chart'),
+  getGoalDistribution: () => ipcRenderer.invoke('dashboard:get-goal-distribution'),
+  getExpiringAlerts:   () => ipcRenderer.invoke('dashboard:get-expiring-alerts'),
+
+  // ── Backup & Clipboard ─────────────────────────
+  exportBackup:    ()     => ipcRenderer.invoke('backup:export'),
+  copyToClipboard: (text) => ipcRenderer.invoke('clipboard:write', text),
+
+  // ── Members & Media ────────────────────────────
+  getMembers:       ()      => ipcRenderer.invoke('members:get-all'),
+  searchMembers:    (query) => ipcRenderer.invoke('members:search', query),
+  addMember:        (data)  => ipcRenderer.invoke('members:add', data),
+  updateMember:     (data)  => ipcRenderer.invoke('members:update', data),
+  deleteMember:     (id)    => ipcRenderer.invoke('members:delete', id),
+  getMembersSimple: ()      => ipcRenderer.invoke('members:get-all-simple'),
+  saveMemberPhoto:  (data)  => ipcRenderer.invoke('media:save-member-photo', data),
+
+  // ── Subscriptions ──────────────────────────────
+  getAllSubscriptions:    (filter) => ipcRenderer.invoke('subs:get-all', filter),
+  getMemberSubscriptions: (id)     => ipcRenderer.invoke('subs:get-by-member', id),
+  addSubscription:        (data)   => ipcRenderer.invoke('subs:add', data),
+  deleteSubscription:     (id)     => ipcRenderer.invoke('subs:delete', id),
+  freezeSubscription:     (id)     => ipcRenderer.invoke('subs:freeze', id),
+  unfreezeSubscription:   (id)     => ipcRenderer.invoke('subs:unfreeze', id),
+  settleSubscriptionDebt: (id)     => ipcRenderer.invoke('subs:settle-debt', id),
+
+  // ── Attendance ─────────────────────────────────
+  checkIn:            (barcode) => ipcRenderer.invoke('attendance:check-in', barcode),
+  getTodayAttendance: ()        => ipcRenderer.invoke('attendance:get-today'),
+
+  // ── Body Progress & AI Adjust ──────────────────
+  getMemberProgress:  (memberId) => ipcRenderer.invoke('progress:get-by-member', memberId),
+  addMemberProgress:  (data)     => ipcRenderer.invoke('progress:add', data),
+  deleteProgressLog:  (id)       => ipcRenderer.invoke('progress:delete', id),
+  adjustAiPlan:       (memberId) => ipcRenderer.invoke('ai:adjust-plan', memberId),
+
+  // ── AI Coach & PDF ─────────────────────────────
+  generateAiPlan:    (payload)  => ipcRenderer.invoke('ai:generate-plan', payload),
+  getMemberAiPlans:  (memberId) => ipcRenderer.invoke('ai:get-member-plans', memberId),
+  deleteAiPlan:      (planId)   => ipcRenderer.invoke('ai:delete-plan', planId),
+  exportPlanToPdf:   (payload)  => ipcRenderer.invoke('pdf:export-ai-plan', payload),
+
+  // ── Mini POS ───────────────────────────────────
+  getPosProducts:    ()         => ipcRenderer.invoke('pos:get-products'),
+  addPosProduct:     (data)     => ipcRenderer.invoke('pos:add-product', data),
+  updatePosProduct:  (data)     => ipcRenderer.invoke('pos:update-product', data),
+  deletePosProduct:  (id)       => ipcRenderer.invoke('pos:delete-product', id),
+  checkoutPosCart:   (items)    => ipcRenderer.invoke('pos:checkout', items),
+  getTodayPosSales:  ()         => ipcRenderer.invoke('pos:get-today-sales'),
+
+  // ── Hardware / Door Relay ──────────────────────
+  listSerialPorts:   ()     => ipcRenderer.invoke('hardware:list-ports'),
+  getHardwareStatus: ()     => ipcRenderer.invoke('hardware:get-status'),
+  setHardwarePort:   (port) => ipcRenderer.invoke('hardware:set-port', port),
+  testDoorUnlock:    ()     => ipcRenderer.invoke('hardware:test-unlock'),
+});
