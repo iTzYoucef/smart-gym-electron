@@ -1261,6 +1261,51 @@ html, body {
 
 .checkin-error { border: 1px solid rgba(244,63,94,0.3); }
 
+.checkin-warning { border: 1px solid rgba(245,158,11,0.45); }
+.warning-glow {
+  background: radial-gradient(circle, rgba(245,158,11,0.22) 0%, transparent 70%);
+}
+.checkin-warning-title {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: #fbbf24;
+  position: relative;
+  z-index: 1;
+  line-height: 1.5;
+}
+.checkin-override-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin-top: 6px;
+  position: relative;
+  z-index: 1;
+}
+.glass-btn-warning {
+  background: rgba(245,158,11,0.2);
+  border: 1px solid rgba(245,158,11,0.45);
+  color: #fde68a;
+  font-weight: 700;
+}
+.glass-btn-warning:hover {
+  background: rgba(245,158,11,0.32);
+  border-color: rgba(245,158,11,0.65);
+}
+.glass-btn-daypass {
+  background: linear-gradient(135deg, rgba(16,185,129,0.24), rgba(34,211,238,0.18));
+  border: 1px solid rgba(16,185,129,0.42);
+  color: #a7f3d0;
+  font-weight: 700;
+  font-size: 0.8rem;
+  padding: 7px 12px;
+  white-space: nowrap;
+}
+.glass-btn-daypass:hover {
+  background: linear-gradient(135deg, rgba(16,185,129,0.36), rgba(34,211,238,0.28));
+  border-color: rgba(16,185,129,0.65);
+}
+
 .checkin-dismiss {
   position: relative; z-index: 1;
   border-color: rgba(244,63,94,0.3);

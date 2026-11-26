@@ -35,8 +35,9 @@ contextBridge.exposeInMainWorld('gymAPI', {
   settleSubscriptionDebt: (id)     => ipcRenderer.invoke('subs:settle-debt', id),
 
   // ── Attendance ─────────────────────────────────
-  checkIn:            (barcode) => ipcRenderer.invoke('attendance:check-in', barcode),
-  getTodayAttendance: ()        => ipcRenderer.invoke('attendance:get-today'),
+  checkIn:            (barcode, options) => ipcRenderer.invoke('attendance:check-in', barcode, options),
+  getTodayAttendance: ()                 => ipcRenderer.invoke('attendance:get-today'),
+  recordDayPass:      (data)             => ipcRenderer.invoke('attendance:day-pass', data),
 
   // ── Body Progress & AI Adjust ──────────────────
   getMemberProgress:  (memberId) => ipcRenderer.invoke('progress:get-by-member', memberId),

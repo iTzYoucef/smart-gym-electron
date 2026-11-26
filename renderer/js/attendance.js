@@ -52,21 +52,24 @@ function bindAttendanceInput() {
 }
 
 // ─── Core check-in logic ─────────────────────────────────────────────────────
-export async function processCheckin(barcode) {
+export async function processCheckin(barcode, options = {}) {
   let result;
   try {
-    result = await window.gymAPI.checkIn(barcode);
+    result = await window.gymAPI.checkIn(barcode, options);
   } catch (err) {
     showToast('error', 'خطأ في الاتصال', 'تعذّر التحقق من الباركود');
     return;
   }
 
   if (result.success) {
-    showCheckinSuccess(result.member, result.days_remaining, result.subscription, result.door);
+    showCheckinSuccess(result.member, result.days_remaining, result.subscription, result.door, result.is_override);
     refreshHardwareBadge();
     if (!document.getElementById('view-attendance')?.classList.contains('hidden')) {
       await loadTodayLog();
     }
+  } else if (result.error === 'cooldown') {
+    playAlertBeep();
+    showCheckinCooldownWarning(result);
   } else {
     playAlertBeep();
     showCheckinError(result.error, result.member);
@@ -74,7 +77,7 @@ export async function processCheckin(barcode) {
 }
 
 // ─── Smart Visual & Voice Welcome Card (Active) ──────────────────────────────
-function showCheckinSuccess(member, days, sub, door = null) {
+function showCheckinSuccess(member, days, sub, door = null, isOverride = false) {
   const overlay = document.getElementById('checkin-overlay');
   if (!overlay) return;
 
@@ -110,6 +113,7 @@ function showCheckinSuccess(member, days, sub, door = null) {
       <div class="checkin-badges-row">
         <span class="badge badge-active checkin-plan-badge">${escHtml(sub.plan_name)}</span>
         ${doorBadgeHtml}
+        ${isOverride ? `<span class="badge badge-warning">تجاوز يدوي</span>` : ''}
       </div>
       ${debtHtml}
       <div class="checkin-meta">
@@ -134,6 +138,51 @@ function showCheckinSuccess(member, days, sub, door = null) {
     } catch {
       showToast('error', 'خطأ', 'تعذّر تسوية الدين');
     }
+  });
+}
+
+// ─── Amber Liquid Glass Cooldown Warning Card (24h Anti-Passback) ────────────
+function showCheckinCooldownWarning(result) {
+  const overlay = document.getElementById('checkin-overlay');
+  if (!overlay) return;
+
+  const member = result.member || {};
+  const hoursAgo = Number(result.hours_ago ?? 0);
+  const lastTime = result.last_checkin
+    ? new Date(result.last_checkin).toLocaleString('ar-DZ-u-nu-latn', {
+        hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short',
+      })
+    : '—';
+
+  speakEnglish('Already checked in');
+
+  overlay.innerHTML = `
+    <div class="checkin-card checkin-warning" role="alert">
+      <div class="checkin-glow-bg warning-glow"></div>
+      <div class="checkin-welcome-avatar">
+        ${renderAvatarHtml(member.full_name, member.photo_path, 'avatar-amber', 'avatar-xl')}
+      </div>
+      <h2 class="checkin-name">${escHtml(member.full_name)}</h2>
+      <p class="checkin-warning-title">تم تسجيل حضور هذا العضو مسبقاً (منذ ${hoursAgo} ساعة)</p>
+      <div class="checkin-meta">
+        <span>آخر دخول:</span>
+        <strong class="mono">${escHtml(lastTime)}</strong>
+      </div>
+      <div class="checkin-override-actions">
+        <button class="glass-btn glass-btn-warning" id="btn-checkin-override" type="button">
+          تجاوز وتسجيل حضور يدوي (Manual Override)
+        </button>
+        <button class="glass-btn checkin-dismiss" id="checkin-dismiss-btn" type="button">إغلاق</button>
+      </div>
+    </div>
+  `;
+
+  showOverlay(overlay, 10000);
+  document.getElementById('checkin-dismiss-btn')?.addEventListener('click', () => hideOverlay(overlay));
+  document.getElementById('btn-checkin-override')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    await processCheckin(member.barcode, { override: true });
   });
 }
 
@@ -244,7 +293,8 @@ async function loadTodayLog() {
               <td>
                 <div class="member-cell">
                   ${renderAvatarHtml(row.full_name, row.photo_path, 'avatar-emerald')}
-                  ${escHtml(row.full_name)}
+                  <span>${escHtml(row.full_name)}</span>
+                  ${row.is_override === 1 ? `<span class="badge badge-warning">تجاوز يدوي</span>` : ''}
                 </div>
               </td>
               <td class="mono">${escHtml(row.barcode)}</td>
@@ -397,6 +447,63 @@ export async function openHardwareSettingsModal() {
       }
     } catch {
       showToast('error', 'خطأ', 'تعذّر اختبار فتح الباب');
+    }
+  });
+}
+
+// ─── Single-Session / Day-Pass Gate Unlock Modal ─────────────────────────────
+export function openDayPassModal() {
+  const html = `
+    <form id="day-pass-form" class="modal-form" autocomplete="off">
+      <div class="form-group">
+        <label class="form-label">اسم الزائر (اختياري)</label>
+        <input class="glass-field" type="text" name="guest_name" id="day-pass-guest"
+          placeholder="زائر - حصة واحدة" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">سعر الحصة (DZD) <span class="req">*</span></label>
+        <input class="glass-field mono" type="number" name="price" id="day-pass-price"
+          min="0" step="10" value="200" required />
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="glass-btn" id="btn-cancel-day-pass">إلغاء</button>
+        <button type="submit" class="glass-btn glass-btn-primary" id="btn-confirm-day-pass">
+          تأكيد الدفع وفتح البوابة 🔓
+        </button>
+      </div>
+    </form>
+  `;
+
+  openModal('دفع حصة واحدة وفتح البوابة', html);
+  document.getElementById('btn-cancel-day-pass')?.addEventListener('click', closeModal);
+
+  document.getElementById('day-pass-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById('btn-confirm-day-pass');
+    if (btn) btn.disabled = true;
+
+    const fd = new FormData(e.target);
+    const data = Object.fromEntries(fd.entries());
+
+    try {
+      const res = await window.gymAPI.recordDayPass(data);
+      if (res?.success === false) {
+        showToast('error', 'خطأ', 'تعذّر تسجيل الحصة');
+        return;
+      }
+      closeModal();
+      speakEnglish('Welcome');
+      await refreshHardwareBadge();
+      const simNote = res?.door?.simulation ? ' (وضع المحاكاة)' : '';
+      showToast(
+        'success',
+        `تم فتح البوابة 🔓${simNote}`,
+        `تم تسجيل حصة واحدة (${res.guest_name}) بمبلغ ${Number(res.price).toLocaleString('en-US')} DZD`
+      );
+    } catch {
+      showToast('error', 'خطأ', 'حدث خطأ أثناء تسجيل الحصة');
+    } finally {
+      if (btn) btn.disabled = false;
     }
   });
 }

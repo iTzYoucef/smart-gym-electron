@@ -1,6 +1,7 @@
 // renderer/js/members.js
 // Full CRUD module for Gym Members with Webcam Capture & Photo Upload
 import { openModal, closeModal, showToast, confirmDialog, renderAvatarHtml, unwrapIpc } from './app.js';
+import { processCheckin } from './attendance.js';
 
 const GOALS = {
   weight_loss:     'خسارة الوزن',
@@ -76,6 +77,9 @@ function renderMembers(members) {
       <td>${statusInfo}</td>
       <td>
         <div class="row-actions">
+          <button class="glass-btn glass-btn-xs btn-manual-checkin-row" data-barcode="${esc(m.barcode)}" title="تسجيل حضور يدوي">
+            حضور يدوي
+          </button>
           <button class="glass-btn glass-btn-xs glass-btn-primary btn-member-details" data-id="${m.id}" title="التطور والقياسات">
             التطور
           </button>
@@ -105,7 +109,7 @@ function bindToolbar() {
   if (searchInput) {
     searchInput.addEventListener('input', () => {
       clearTimeout(_searchTimer);
-      _searchTimer = setTimeout(() => loadMembers(searchInput.value.trim()), 280);
+      _searchTimer = setTimeout(() => loadMembers(searchInput.value.trim()), 120);
     });
   }
 
@@ -120,10 +124,16 @@ function bindRowActions() {
   if (!tbody) return;
 
   tbody.addEventListener('click', async (e) => {
+    const checkinBtn = e.target.closest('.btn-manual-checkin-row');
     const detailsBtn = e.target.closest('.btn-member-details');
     const editBtn    = e.target.closest('.btn-edit-member');
     const deleteBtn  = e.target.closest('.btn-delete-member');
     const addSubBtn  = e.target.closest('.btn-add-sub');
+
+    if (checkinBtn) {
+      await processCheckin(checkinBtn.dataset.barcode);
+      return;
+    }
 
     if (detailsBtn) {
       const member = JSON.parse(detailsBtn.dataset.member);

@@ -132,16 +132,21 @@ function registerIpcHandlers() {
   safeHandle('dashboard:get-stats', () => {
     const db = getDb();
     autoExpire(db);
-    const monthlySubRevenue = db.prepare(`SELECT COALESCE(SUM(price),0) AS r FROM subscriptions WHERE strftime('%Y-%m',start_date)=strftime('%Y-%m','now','localtime')`).get().r;
-    const monthlyPosRevenue = db.prepare(`SELECT COALESCE(SUM(total_price),0) AS r FROM sales WHERE strftime('%Y-%m',sale_date)=strftime('%Y-%m','now','localtime')`).get().r;
+    const monthlySubRevenue     = db.prepare(`SELECT COALESCE(SUM(price),0) AS r FROM subscriptions WHERE strftime('%Y-%m',start_date)=strftime('%Y-%m','now','localtime')`).get().r;
+    const monthlyDayPassRevenue = db.prepare(`SELECT COALESCE(SUM(price),0) AS r FROM day_passes WHERE strftime('%Y-%m',pass_date)=strftime('%Y-%m','now','localtime')`).get().r;
+    const monthlyPosRevenue     = db.prepare(`SELECT COALESCE(SUM(total_price),0) AS r FROM sales WHERE strftime('%Y-%m',sale_date)=strftime('%Y-%m','now','localtime')`).get().r;
+    const todayPosRevenue       = db.prepare(`SELECT COALESCE(SUM(total_price),0) AS r FROM sales WHERE date(sale_date)=date('now','localtime')`).get().r;
+    const todayDayPassRevenue   = db.prepare(`SELECT COALESCE(SUM(price),0) AS r FROM day_passes WHERE date(pass_date)=date('now','localtime')`).get().r;
     return {
       activeMembers:     db.prepare(`SELECT COUNT(DISTINCT member_id) AS c FROM subscriptions WHERE status='active'`).get().c,
-      monthlySubRevenue,
+      monthlySubRevenue: monthlySubRevenue + monthlyDayPassRevenue,
       monthlyPosRevenue,
-      monthlyRevenue:    monthlySubRevenue + monthlyPosRevenue,
+      monthlyDayPassRevenue,
+      monthlyRevenue:    monthlySubRevenue + monthlyDayPassRevenue + monthlyPosRevenue,
       todayCheckins:     db.prepare(`SELECT COUNT(*) AS c FROM attendance WHERE date(check_in_time)=date('now','localtime')`).get().c,
       expiringSoon:      db.prepare(`SELECT COUNT(*) AS c FROM subscriptions WHERE status='active' AND julianday(end_date)-julianday(date('now','localtime')) BETWEEN 0 AND 3`).get().c,
-      todayPosRevenue:   db.prepare(`SELECT COALESCE(SUM(total_price),0) AS r FROM sales WHERE date(sale_date)=date('now','localtime')`).get().r,
+      todayPosRevenue:   todayPosRevenue + todayDayPassRevenue,
+      todayDayPassRevenue,
     };
   });
 
@@ -151,6 +156,13 @@ function registerIpcHandlers() {
       SELECT strftime('%Y-%m', start_date) AS month, COALESCE(SUM(price), 0) AS revenue
       FROM   subscriptions
       WHERE  start_date >= date('now', 'localtime', '-6 months')
+      GROUP  BY month
+    `).all();
+
+    const dayPasses = db.prepare(`
+      SELECT strftime('%Y-%m', pass_date) AS month, COALESCE(SUM(price), 0) AS revenue
+      FROM   day_passes
+      WHERE  pass_date >= date('now', 'localtime', '-6 months')
       GROUP  BY month
     `).all();
 
@@ -164,6 +176,11 @@ function registerIpcHandlers() {
     const map = new Map();
     for (const r of subs) {
       map.set(r.month, { month: r.month, sub_revenue: Number(r.revenue || 0), pos_revenue: 0 });
+    }
+    for (const r of dayPasses) {
+      const entry = map.get(r.month) || { month: r.month, sub_revenue: 0, pos_revenue: 0 };
+      entry.sub_revenue += Number(r.revenue || 0);
+      map.set(r.month, entry);
     }
     for (const r of pos) {
       const entry = map.get(r.month) || { month: r.month, sub_revenue: 0, pos_revenue: 0 };
@@ -204,8 +221,13 @@ function registerIpcHandlers() {
   safeHandle('members:get-all', () => memberSubSelect(), []);
 
   safeHandle('members:search', (_, query) => {
-    const q = `%${String(query || '').trim()}%`;
-    return memberSubSelect(`WHERE m.full_name LIKE ? OR m.phone LIKE ? OR m.barcode LIKE ?`, [q, q, q]);
+    const raw = String(query || '').trim();
+    if (!raw) return memberSubSelect();
+    const q = `%${raw}%`;
+    return memberSubSelect(
+      `WHERE LOWER(m.full_name) LIKE LOWER(?) OR LOWER(COALESCE(m.phone,'')) LIKE LOWER(?) OR LOWER(COALESCE(m.barcode,'')) LIKE LOWER(?)`,
+      [q, q, q]
+    );
   }, []);
 
   safeHandle('members:add', (_, data) => {
@@ -386,29 +408,81 @@ function registerIpcHandlers() {
   // ═══════════════════════════════════════════════
   // ATTENDANCE
   // ═══════════════════════════════════════════════
-  safeHandle('attendance:check-in', async (_, barcode) => {
-    const db      = getDb();
-    const trimmed = String(barcode ?? '').trim();
+  safeHandle('attendance:check-in', async (_, barcode, options = {}) => {
+    const db       = getDb();
+    const override = Boolean(options?.override);
+    const trimmed  = String(barcode ?? '').trim();
     if (!trimmed) return { success: false, data: null, error: 'empty' };
-    const member  = db.prepare('SELECT * FROM members WHERE barcode=?').get(trimmed);
-    if (!member)  return { success: false, data: null, error: 'not_found' };
-    const sub     = db.prepare(`
+
+    const member = db.prepare('SELECT * FROM members WHERE barcode=?').get(trimmed);
+    if (!member) return { success: false, data: null, error: 'not_found' };
+
+    const sub = db.prepare(`
       SELECT *, CAST(julianday(end_date)-julianday(date('now','localtime')) AS INTEGER) AS days_remaining
       FROM subscriptions WHERE member_id=? AND status='active' AND (is_frozen=1 OR end_date>=date('now','localtime'))
       ORDER BY end_date DESC LIMIT 1`).get(member.id);
     if (!sub) return { success: false, data: null, error: 'no_active_sub', member };
     if (sub.is_frozen === 1) return { success: false, data: null, error: 'frozen', member, subscription: sub };
-    db.prepare(`INSERT INTO attendance (member_id,check_in_time) VALUES (?,datetime('now','localtime'))`).run(member.id);
+
+    // 24-Hour Anti-Passback Check (unless Admin Override is explicitly set)
+    if (!override) {
+      const lastAtt = db.prepare(`
+        SELECT check_in_time,
+               (julianday(datetime('now','localtime')) - julianday(check_in_time)) * 24 AS hours_ago
+        FROM attendance
+        WHERE member_id = ?
+        ORDER BY id DESC LIMIT 1
+      `).get(member.id);
+
+      if (lastAtt && lastAtt.hours_ago >= 0 && lastAtt.hours_ago < 24) {
+        return {
+          success: false,
+          data: null,
+          error: 'cooldown',
+          member,
+          subscription: sub,
+          last_checkin: lastAtt.check_in_time,
+          hours_ago: Math.max(0, Math.floor(lastAtt.hours_ago)),
+        };
+      }
+    }
+
+    db.prepare(`INSERT INTO attendance (member_id,check_in_time,is_override) VALUES (?,datetime('now','localtime'),?)`)
+      .run(member.id, override ? 1 : 0);
     const door = await doorService.unlockDoor();
-    return { success: true, member, subscription: sub, days_remaining: sub.days_remaining, door };
+    return {
+      success: true,
+      member,
+      subscription: sub,
+      days_remaining: sub.days_remaining,
+      door,
+      is_override: override,
+    };
   });
 
   safeHandle('attendance:get-today', () =>
     getDb().prepare(`
-      SELECT a.id,a.check_in_time,m.full_name,m.barcode,m.gender,m.photo_path
+      SELECT a.id,a.check_in_time,a.is_override,m.full_name,m.barcode,m.gender,m.photo_path
       FROM attendance a JOIN members m ON a.member_id=m.id
       WHERE date(a.check_in_time)=date('now','localtime') ORDER BY a.check_in_time DESC
     `).all(), []);
+
+  safeHandle('attendance:day-pass', async (_, data) => {
+    const db = getDb();
+    const guestName = String(data?.guest_name || '').trim() || 'زائر - حصة واحدة';
+    const price = Math.max(0, parseFloat(data?.price) || 0);
+    const res = db.prepare(`
+      INSERT INTO day_passes (guest_name, price, pass_date)
+      VALUES (?, ?, datetime('now', 'localtime'))
+    `).run(guestName, price);
+    const door = await doorService.unlockDoor();
+    return {
+      id: res.lastInsertRowid,
+      guest_name: guestName,
+      price,
+      door,
+    };
+  });
 
   // ═══════════════════════════════════════════════
   // AI COACH (GEMINI)

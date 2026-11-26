@@ -31,6 +31,9 @@ function runMigrations(db) {
     SET amount_paid = price
     WHERE price > 0 AND amount_paid = 0 AND amount_due = 0;
   `);
+
+  // 2. Attendance: 24h anti-passback override flag
+  ensureColumn(db, 'attendance', 'is_override', 'INTEGER NOT NULL DEFAULT 0');
 }
 
 /**
@@ -94,7 +97,15 @@ function initDatabase(customPath) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       member_id INTEGER NOT NULL,
       check_in_time TEXT DEFAULT (datetime('now')),
+      is_override INTEGER NOT NULL DEFAULT 0,
       FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS day_passes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guest_name TEXT NOT NULL DEFAULT 'زائر - حصة واحدة',
+      price REAL NOT NULL DEFAULT 0,
+      pass_date TEXT DEFAULT (datetime('now', 'localtime'))
     );
 
     CREATE TABLE IF NOT EXISTS progress_logs (
@@ -131,6 +142,7 @@ function initDatabase(customPath) {
     CREATE INDEX IF NOT EXISTS idx_progress_member_id ON progress_logs(member_id);
     CREATE INDEX IF NOT EXISTS idx_sales_product_id ON sales(product_id);
     CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(sale_date);
+    CREATE INDEX IF NOT EXISTS idx_day_passes_date ON day_passes(pass_date);
   `);
 
   runMigrations(db);

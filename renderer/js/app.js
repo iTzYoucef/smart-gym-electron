@@ -4,7 +4,7 @@
 import { initDashboard, refreshDashboard } from './dashboard.js';
 import { initMembers }    from './members.js';
 import { initSubscriptions, openSubModal } from './subscriptions.js';
-import { initAttendance, destroyAttendance, bindTopbarBarcode, openHardwareSettingsModal, refreshHardwareBadge } from './attendance.js';
+import { initAttendance, destroyAttendance, bindTopbarBarcode, openHardwareSettingsModal, refreshHardwareBadge, openDayPassModal } from './attendance.js';
 import { initAiCoach, refreshApiKeyBadge } from './aiCoach.js';
 import { initPos } from './pos.js';
 
@@ -278,6 +278,7 @@ function setupGlobalEvents() {
   document.getElementById('modal-close')?.addEventListener('click', closeModal);
 
   document.getElementById('btn-hardware-settings')?.addEventListener('click', openHardwareSettingsModal);
+  document.getElementById('btn-day-pass')?.addEventListener('click', openDayPassModal);
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeModal();
