@@ -11,6 +11,24 @@ function setSettingsDir(dirPath) {
   }
 }
 
+const GOAL_EN = {
+  muscle_gain: 'Muscle Gain & Hypertrophy',
+  weight_loss: 'Fat Loss & Weight Reduction',
+  endurance: 'Endurance & Cardiovascular Fitness',
+  general_fitness: 'General Fitness & Health',
+};
+
+const DIET_EN = {
+  budget: 'Budget-friendly (accessible staples: eggs, oats, lentils, rice, chicken breast, tuna)',
+  standard: 'Balanced & complete',
+  high_protein: 'High-protein for muscle recovery & growth',
+};
+
+const GENDER_EN = {
+  male: 'Male',
+  female: 'Female',
+};
+
 const GOAL_AR = {
   muscle_gain: 'بناء العضلات وزيادة الكتلة العضلية',
   weight_loss: 'حرق الدهون وخسارة الوزن',
@@ -163,16 +181,39 @@ async function generateFitnessPlan(input) {
   }
 
   const ai = new GoogleGenAI({ apiKey });
+  const isEn = input.lang === 'en';
 
-  const genderLabel = GENDER_AR[input.gender] || 'غير محدد';
-  const goalLabel = GOAL_AR[input.goal] || input.goal || 'اللياقة العامة';
-  const dietLabel = DIET_AR[input.diet_preference] || DIET_AR.standard;
+  const genderLabel = isEn
+    ? (GENDER_EN[input.gender] || 'Unspecified')
+    : (GENDER_AR[input.gender] || 'غير محدد');
+  const goalLabel = isEn
+    ? (GOAL_EN[input.goal] || input.goal || 'General Fitness')
+    : (GOAL_AR[input.goal] || input.goal || 'اللياقة العامة');
+  const dietLabel = isEn
+    ? (DIET_EN[input.diet_preference] || DIET_EN.standard)
+    : (DIET_AR[input.diet_preference] || DIET_AR.standard);
   const days = Math.min(6, Math.max(3, Number(input.workout_days) || 4));
-  const weight = input.weight_kg ? `${input.weight_kg} كغ` : 'غير محدد';
-  const height = input.height_cm ? `${input.height_cm} سم` : 'غير محدد';
-  const injuries = (input.injuries || '').trim() || 'لا توجد إصابات أو ملاحظات خاصة';
+  const weight = input.weight_kg ? `${input.weight_kg} ${isEn ? 'kg' : 'كغ'}` : (isEn ? 'Unspecified' : 'غير محدد');
+  const height = input.height_cm ? `${input.height_cm} ${isEn ? 'cm' : 'سم'}` : (isEn ? 'Unspecified' : 'غير محدد');
+  const injuries = (input.injuries || '').trim() || (isEn ? 'No injuries or special notes' : 'لا توجد إصابات أو ملاحظات خاصة');
 
-  const prompt = `
+  const prompt = isEn ? `
+You are a certified personal trainer and sports nutritionist. Design a complete, personalized workout and nutrition plan entirely in English for the following member:
+- Name: ${input.member_name || 'Member'}
+- Gender: ${genderLabel}
+- Weight: ${weight}
+- Height: ${height}
+- Primary Goal: ${goalLabel}
+- Weekly Workout Days: ${days} days exactly
+- Diet Preference: ${dietLabel}
+- Injuries & Health Notes: ${injuries}
+
+Strict requirements:
+1. workout_plan MUST contain exactly ${days} training days with safe exercises respecting any injuries.
+2. diet_plan MUST contain 4 clear meals (Breakfast, Lunch, Dinner, Snack) totaling close to calories_target.
+3. Write all day names, exercise names, meals, and coach_notes in clear, practical English.
+4. Provide motivational and practical safety tips in coach_notes in English.
+  `.trim() : `
 أنت مدرب شخصي معتمد وخبير تغذية رياضية. قم بتصميم خطة تدريب وتغذية متكاملة ومخصصة باللغة العربية بالكامل للعضو التالي:
 - الاسم: ${input.member_name || 'العضو'}
 - الجنس: ${genderLabel}
@@ -206,7 +247,9 @@ async function generateFitnessPlan(input) {
   }
 
   const parsed = parseAiJson(text);
-  const summary = `${goalLabel} · ${days} أيام · ${DIET_AR[input.diet_preference] ? input.diet_preference : 'standard'}`;
+  const summary = isEn
+    ? `${goalLabel} · ${days} days · ${DIET_EN[input.diet_preference] ? input.diet_preference : 'standard'}`
+    : `${goalLabel} · ${days} أيام · ${DIET_AR[input.diet_preference] ? input.diet_preference : 'standard'}`;
 
   return {
     plan: parsed,
@@ -218,7 +261,7 @@ async function generateFitnessPlan(input) {
  * Adjusts an existing workout & nutrition plan based on body progress logs.
  * @param {object} input
  */
-async function adjustFitnessPlan({ member, progressLogs, previousPlan }) {
+async function adjustFitnessPlan({ member, progressLogs, previousPlan, lang = 'ar' }) {
   const apiKey = getApiKey();
   if (!apiKey) {
     const err = new Error('GEMINI_API_KEY_MISSING');
@@ -227,16 +270,38 @@ async function adjustFitnessPlan({ member, progressLogs, previousPlan }) {
   }
 
   const ai = new GoogleGenAI({ apiKey });
+  const isEn = lang === 'en';
 
-  const goalLabel = GOAL_AR[member?.goal] || member?.goal || 'اللياقة العامة';
+  const goalLabel = isEn
+    ? (GOAL_EN[member?.goal] || member?.goal || 'General Fitness')
+    : (GOAL_AR[member?.goal] || member?.goal || 'اللياقة العامة');
   const logsText = (progressLogs || [])
     .slice(0, 10)
-    .map((l) => `- ${l.log_date}: الوزن ${l.weight_kg} كغ${l.body_fat_pct ? `، نسبة الدهون ${l.body_fat_pct}%` : ''}${l.notes ? ` (${l.notes})` : ''}`)
-    .join('\n') || 'لا توجد قياسات سابقة';
+    .map((l) => isEn
+      ? `- ${l.log_date}: Weight ${l.weight_kg} kg${l.body_fat_pct ? `, Body Fat ${l.body_fat_pct}%` : ''}${l.notes ? ` (${l.notes})` : ''}`
+      : `- ${l.log_date}: الوزن ${l.weight_kg} كغ${l.body_fat_pct ? `، نسبة الدهون ${l.body_fat_pct}%` : ''}${l.notes ? ` (${l.notes})` : ''}`)
+    .join('\n') || (isEn ? 'No previous logs' : 'لا توجد قياسات سابقة');
 
-  const prevCalories = previousPlan?.calories_target ? `${previousPlan.calories_target} سعرة` : 'غير متوفرة';
+  const prevCalories = previousPlan?.calories_target
+    ? `${previousPlan.calories_target} ${isEn ? 'kcal' : 'سعرة'}`
+    : (isEn ? 'N/A' : 'غير متوفرة');
 
-  const prompt = `
+  const prompt = isEn ? `
+You are a certified personal trainer and sports nutritionist. Adjust and update the member's workout and diet plan based on their weight & body progress logs:
+- Name: ${member?.full_name || 'Member'}
+- Gender: ${GENDER_EN[member?.gender] || 'Unspecified'}
+- Height: ${member?.height_cm ? `${member.height_cm} cm` : 'Unspecified'}
+- Goal: ${goalLabel}
+- Previous Plan Calories: ${prevCalories}
+
+Progress logs (newest first):
+${logsText}
+
+Requirements:
+1. Analyze weight and body fat changes vs. goal, and smartly adjust calories_target and macros.
+2. Adjust workout intensity, sets, and reps in workout_plan (4 balanced training days) to break plateaus or support progress.
+3. Provide 4 clear meals in diet_plan, and specific coach_notes explaining the adjustment in English.
+  `.trim() : `
 أنت مدرب شخصي معتمد وخبير تغذية رياضية. قم بتعديل وتحديث خطة التدريب والتغذية للعضو بناءً على تطور وزنه وقياسات جسمه:
 - الاسم: ${member?.full_name || 'العضو'}
 - الجنس: ${GENDER_AR[member?.gender] || 'غير محدد'}
@@ -270,7 +335,7 @@ ${logsText}
 
   return {
     plan: parseAiJson(text),
-    prompt_summary: `تعديل ذكي للخطة · ${goalLabel}`,
+    prompt_summary: isEn ? `AI Adjusted Plan · ${goalLabel}` : `تعديل ذكي للخطة · ${goalLabel}`,
   };
 }
 
@@ -298,7 +363,7 @@ const BUSINESS_INSIGHTS_SCHEMA = {
  * Generates 3 actionable management & marketing recommendations from anonymized gym KPIs.
  * @param {object} stats
  */
-async function generateBusinessInsights(stats) {
+async function generateBusinessInsights(stats, lang = 'ar') {
   const apiKey = getApiKey();
   if (!apiKey) {
     const err = new Error('GEMINI_API_KEY_MISSING');
@@ -307,12 +372,28 @@ async function generateBusinessInsights(stats) {
   }
 
   const ai = new GoogleGenAI({ apiKey });
-  const topGoalLabel = GOAL_AR[stats.topGoal] || stats.topGoal || 'اللياقة العامة';
+  const isEn = lang === 'en';
+  const topGoalLabel = isEn
+    ? (GOAL_EN[stats.topGoal] || stats.topGoal || 'General Fitness')
+    : (GOAL_AR[stats.topGoal] || stats.topGoal || 'اللياقة العامة');
   const peakHoursText = (stats.busiestHours || []).length
-    ? stats.busiestHours.map((h) => `${String(h.hour).padStart(2, '0')}:00 (${h.count} زيارة)`).join('، ')
-    : 'لا توجد بيانات حضور كافية بعد';
+    ? stats.busiestHours.map((h) => `${String(h.hour).padStart(2, '0')}:00 (${h.count} ${isEn ? 'visits' : 'زيارة'})`).join(isEn ? ', ' : '، ')
+    : (isEn ? 'Not enough attendance data yet' : 'لا توجد بيانات حضور كافية بعد');
 
-  const prompt = `
+  const prompt = isEn ? `
+You are a professional gym business & operations consultant. Analyze these anonymized aggregated KPIs for a gym (currency: DZD):
+- Currently Active Members: ${stats.activeMembers ?? 0}
+- Members with Expired Subscriptions: ${stats.expiredMembers ?? 0}
+- Subscription & Day-Pass Revenue This Month: ${stats.monthlySubRevenue ?? 0} DZD
+- POS Sales Revenue This Month: ${stats.monthlyPosRevenue ?? 0} DZD
+- Last Month Total Revenue: ${stats.lastMonthRevenue ?? 0} DZD
+- Most Popular Member Goal: ${topGoalLabel}
+- Busiest Peak Hours: ${peakHoursText}
+
+Requirements:
+1. Write a concise 1-sentence summary of the gym's current status in English.
+2. Provide 3 specific, actionable management & marketing recommendations in English (operations, retention/marketing, revenue/off-peak optimization).
+  `.trim() : `
 أنت مستشار أعمال وإدارة أندية رياضية محترف. حلّل المؤشرات المجمّعة والمجهولة الهوية التالية لنادي رياضي في الجزائر (العملة DZD):
 - الأعضاء النشطون حالياً: ${stats.activeMembers ?? 0}
 - الأعضاء ذوو الاشتراكات المنتهية: ${stats.expiredMembers ?? 0}

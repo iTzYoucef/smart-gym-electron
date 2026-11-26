@@ -3,14 +3,17 @@
 
 import { showToast, renderAvatarHtml, unwrapIpc } from './app.js';
 import { isAdmin } from './auth.js';
+import { t, getLang, getDateLocale, translatePlanName } from './i18n.js';
 
-const GOAL_LABELS = {
-  muscle_gain:     'بناء العضلات',
-  weight_loss:     'خسارة الوزن',
-  endurance:       'تحمّل ولياقة',
-  general_fitness: 'لياقة عامة',
-  other:           'غير محدد',
-};
+function getGoalLabels() {
+  return {
+    muscle_gain:     t('goal_muscle_gain'),
+    weight_loss:     t('goal_weight_loss'),
+    endurance:       t('goal_endurance'),
+    general_fitness: t('goal_general_fitness'),
+    other:           t('goal_other'),
+  };
+}
 
 const GOAL_COLORS = [
   'rgba(34, 211, 238, 0.85)',  // Cyan
@@ -20,10 +23,11 @@ const GOAL_COLORS = [
   'rgba(245, 158, 11, 0.85)',  // Amber
 ];
 
-let _revenueChart   = null;
-let _goalsChart     = null;
-let _peakHoursChart = null;
-let _boundEvents    = false;
+let _revenueChart    = null;
+let _goalsChart      = null;
+let _peakHoursChart  = null;
+let _dashWeeklyChart = null;
+let _boundEvents     = false;
 let _lastStats      = null;
 let _privacyMasked  = false;
 
@@ -48,8 +52,10 @@ function getChartPalette() {
 
 function updateChartsTheme() {
   const p = getChartPalette();
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent-cyan').trim() || '#22d3ee';
   if (_revenueChart) {
     const opts = _revenueChart.options;
+    _revenueChart.data.datasets[0].borderColor = accent;
     opts.plugins.legend.labels.color = p.legendColor;
     opts.plugins.tooltip.backgroundColor = p.tooltipBg;
     opts.plugins.tooltip.titleColor = p.tooltipTitle;
@@ -81,44 +87,253 @@ function updateChartsTheme() {
     opts.scales.y.grid.color = p.gridColor;
     _peakHoursChart.update();
   }
+  if (_dashWeeklyChart) {
+    const opts = _dashWeeklyChart.options;
+    opts.scales.x.ticks.color = p.tickColor;
+    opts.scales.y.ticks.color = p.tickColor;
+    opts.scales.y.grid.color = p.gridColor;
+    _dashWeeklyChart.update();
+  }
 }
 
 // ─── Entry point ─────────────────────────────────────────────────────────────
+function ensureDashboardBindings() {
+  if (_boundEvents) return;
+  bindAlertActions();
+  bindPrivacyToggle();
+  bindAiInsightsButton();
+  bindKpiCardsNavigation();
+  window.addEventListener('theme-changed', updateChartsTheme);
+  window.addEventListener('lang-changed', () => {
+    if (_lastStats) renderKPIs(_lastStats);
+    if (isAdmin() && _revenueChart) {
+      _revenueChart.data.datasets[0].label = t('ds_subs');
+      _revenueChart.data.datasets[1].label = t('ds_pos');
+      _revenueChart.update();
+    }
+    if (_peakHoursChart) {
+      _peakHoursChart.data.datasets[0].label = t('ds_visits');
+      _peakHoursChart.update();
+    }
+    if (_dashWeeklyChart) {
+      _dashWeeklyChart.data.datasets[0].label = t('ds_visits');
+      _dashWeeklyChart.update();
+    }
+    refreshDashboard();
+    if (!document.getElementById('view-analytics')?.classList.contains('hidden')) {
+      refreshAnalytics();
+    }
+  });
+  _boundEvents = true;
+}
+
 export async function initDashboard() {
-  if (!_boundEvents) {
-    bindAlertActions();
-    bindPrivacyToggle();
-    bindAiInsightsButton();
-    window.addEventListener('theme-changed', updateChartsTheme);
-    _boundEvents = true;
-  }
+  ensureDashboardBindings();
   updatePrivacyEyeUi();
   await refreshDashboard();
+}
+
+export async function initAnalytics() {
+  ensureDashboardBindings();
+  await refreshAnalytics();
+  requestAnimationFrame(() => {
+    _revenueChart?.resize();
+    _goalsChart?.resize();
+    _peakHoursChart?.resize();
+    _dashWeeklyChart?.resize();
+  });
+}
+
+function bindKpiCardsNavigation() {
+  document.querySelectorAll('.stat-clickable[data-kpi-nav]').forEach((card) => {
+    const go = () => {
+      const target = card.dataset.kpiNav;
+      if (target === 'subscriptions-expiring') {
+        document.querySelector('.nav-item[data-view="subscriptions"]')?.click();
+        setTimeout(() => {
+          document.querySelector('.subs-filter-tab[data-filter="expiring"]')?.click();
+        }, 60);
+      } else {
+        document.querySelector(`.nav-item[data-view="${target}"]`)?.click();
+      }
+    };
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('#btn-privacy-eye')) return;
+      go();
+    });
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        go();
+      }
+    });
+  });
 }
 
 export async function refreshDashboard() {
   if (!window.gymAPI) return;
 
   try {
-    const admin = isAdmin();
-    const [statsRes, revRes, goalRes, alertRes, peakRes] = await Promise.all([
+    const [statsRes, alertRes, todayRes, widgetsRes] = await Promise.all([
       window.gymAPI.getDashboardStats(),
-      admin ? window.gymAPI.getRevenueChart() : Promise.resolve({ success: true, data: [] }),
-      window.gymAPI.getGoalDistribution(),
       window.gymAPI.getExpiringAlerts(),
-      window.gymAPI.getPeakHours(),
+      window.gymAPI.getTodayAttendance(),
+      window.gymAPI.getOverviewWidgets(),
     ]);
 
     _lastStats = unwrapIpc(statsRes, {});
+    const alerts = unwrapIpc(alertRes, []);
+    const widgets = unwrapIpc(widgetsRes, {});
+    renderKPIs(_lastStats);
+    renderExpirationAlerts(alerts);
+    renderExtraDashboardWidgets(alerts.length === 0, widgets);
+    renderRecentCheckins(unwrapIpc(todayRes, []));
+  } catch (err) {
+    console.error('Failed to refresh dashboard:', err);
+    showToast('error', t('toast_error'), t('toast_error'));
+  }
+}
+
+function renderExtraDashboardWidgets(show, widgets) {
+  const alertsPanel = document.getElementById('panel-alerts');
+  const extraWrap   = document.getElementById('dash-extra-widgets');
+  if (alertsPanel) alertsPanel.classList.toggle('is-compact', show);
+  if (extraWrap) extraWrap.classList.toggle('hidden', !show);
+  if (!show) return;
+
+  const fillMini = (id, items, mapFn) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.innerHTML = items?.length
+      ? items.map(mapFn).join('')
+      : `<div class="dash-recent-empty">${t('dash_no_data')}</div>`;
+  };
+
+  fillMini('dash-tx-list', widgets.recentTransactions, (tx) => `
+    <div class="dash-mini-row">
+      <span title="${escAttr(tx.title)}">${escHtml(tx.title)}</span>
+      <strong class="mono num-ltr">${Number(tx.amount || 0).toLocaleString('en-US')} DZD</strong>
+    </div>
+  `);
+  fillMini('dash-exp-list', widgets.recentlyExpired, (ex) => `
+    <div class="dash-mini-row">
+      <span title="${escAttr(ex.full_name)}">${escHtml(ex.full_name)}</span>
+      <span class="mono text-muted">${escHtml(ex.end_date)}</span>
+    </div>
+  `);
+  fillMini('dash-absent-list', widgets.absentMembers, (ab) => `
+    <div class="dash-mini-row">
+      <span title="${escAttr(ab.full_name)}">${escHtml(ab.full_name)}</span>
+      <span class="mono text-muted">${ab.last_visit ? escHtml(ab.last_visit.slice(0, 10)) : '—'}</span>
+    </div>
+  `);
+}
+
+function renderWeeklyAttendanceChart(rows = []) {
+  const canvas = document.getElementById('chart-dash-weekly');
+  if (!canvas || typeof window.Chart === 'undefined') return;
+
+  const labels = rows.map((r) => r.day?.slice(5) || '');
+  const data   = rows.map((r) => Number(r.count || 0));
+  const p = getChartPalette();
+
+  if (_dashWeeklyChart) {
+    _dashWeeklyChart.data.labels = labels;
+    _dashWeeklyChart.data.datasets[0].data = data;
+    _dashWeeklyChart.update();
+    return;
+  }
+
+  _dashWeeklyChart = new window.Chart(canvas.getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [{
+        label: t('ds_visits'),
+        data,
+        backgroundColor: 'rgba(34, 211, 238, 0.55)',
+        borderColor: '#22d3ee',
+        borderWidth: 1.5,
+        borderRadius: 8,
+        maxBarThickness: 28,
+      }],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { display: false }, ticks: { color: p.tickColor, font: { family: 'Cairo', size: 11 } } },
+        y: { beginAtZero: true, grid: { color: p.gridColor }, ticks: { color: p.tickColor, stepSize: 1, font: { family: 'Cairo', size: 11 } } },
+      },
+    },
+  });
+}
+
+export async function refreshAnalytics() {
+  if (!window.gymAPI) return;
+
+  try {
+    const admin = isAdmin();
+    const [statsRes, revRes, goalRes, peakRes, widgetsRes] = await Promise.all([
+      window.gymAPI.getDashboardStats(),
+      admin ? window.gymAPI.getRevenueChart() : Promise.resolve({ success: true, data: [] }),
+      window.gymAPI.getGoalDistribution(),
+      window.gymAPI.getPeakHours(),
+      window.gymAPI.getOverviewWidgets(),
+    ]);
+
+    _lastStats = unwrapIpc(statsRes, {});
+    const widgets = unwrapIpc(widgetsRes, {});
     renderKPIs(_lastStats);
     if (admin) renderRevenueChart(unwrapIpc(revRes, []));
     renderGoalsChart(unwrapIpc(goalRes, []));
     renderPeakHoursChart(unwrapIpc(peakRes, []));
-    renderExpirationAlerts(unwrapIpc(alertRes, []));
+    renderWeeklyAttendanceChart(widgets.weeklyAttendance || []);
   } catch (err) {
-    console.error('Failed to refresh dashboard:', err);
-    showToast('error', 'خطأ', 'تعذّر تحديث إحصائيات لوحة التحكم');
+    console.error('Failed to refresh analytics:', err);
+    showToast('error', t('toast_error'), t('toast_error'));
   }
+}
+
+const RECENT_AVATAR_COLORS = ['cyan', 'blue', 'violet', 'emerald', 'amber'];
+
+function renderRecentCheckins(rows) {
+  const listEl  = document.getElementById('dash-recent-checkins-list');
+  const countEl = document.getElementById('dash-recent-count');
+  if (!listEl) return;
+
+  if (countEl) countEl.textContent = String(rows.length);
+
+  if (!rows.length) {
+    listEl.innerHTML = `<div class="dash-recent-empty">${t('dash_recent_empty')}</div>`;
+    return;
+  }
+
+  // Detect duplicate check-ins within 60 minutes
+  const dupSet = new Set();
+  for (let i = 0; i < rows.length; i++) {
+    for (let j = i + 1; j < rows.length; j++) {
+      if (rows[i].member_id && rows[i].member_id === rows[j].member_id) {
+        const diffMs = Math.abs(new Date(rows[i].check_in_time) - new Date(rows[j].check_in_time));
+        if (diffMs <= 60 * 60 * 1000) dupSet.add(rows[i].id);
+      }
+    }
+  }
+
+  listEl.innerHTML = rows.slice(0, 5).map((r) => {
+    const time = new Date(r.check_in_time).toLocaleTimeString(getDateLocale(), { hour: '2-digit', minute: '2-digit' });
+    const color = RECENT_AVATAR_COLORS[(r.member_id || 0) % RECENT_AVATAR_COLORS.length];
+    return `
+      <div class="dash-recent-row">
+        ${renderAvatarHtml(r.full_name, r.photo_path, `avatar-${color}`)}
+        <span class="dash-recent-name" title="${escAttr(r.full_name)}">${escHtml(r.full_name)}</span>
+        <span class="mono dash-recent-time num-ltr">${time}</span>
+        ${r.is_override === 1 ? `<span class="recent-flag-icon" title="${escAttr(t('badge_override'))}">⚡</span>` : ''}
+        ${dupSet.has(r.id) ? `<span class="recent-flag-icon" title="${escAttr(t('dash_dup_warn'))}">⚠️</span>` : ''}
+      </div>
+    `;
+  }).join('');
 }
 
 // ─── Privacy Mode ────────────────────────────────────────────────────────────
@@ -157,9 +372,24 @@ function renderKPIs(stats) {
   if (revenuePosEl) revenuePosEl.textContent = fmtDzd(stats.monthlyPosRevenue);
   if (checkinEl)    checkinEl.textContent    = stats.todayCheckins ?? 0;
   if (expiringEl)   expiringEl.textContent   = stats.expiringSoon ?? 0;
+
+  const trendEl = document.getElementById('stat-attendance-trend');
+  if (trendEl) {
+    const cur = Number(stats.todayCheckins || 0);
+    const prev = Number(stats.yesterdayCheckins || 0);
+    if (prev > 0) {
+      const pct = Math.round(((cur - prev) / prev) * 100);
+      const arrow = pct >= 0 ? '↑' : '↓';
+      trendEl.textContent = `${arrow} ${t('trend_vs_yesterday', { pct: Math.abs(pct) })}`;
+      trendEl.className = `stat-trend ${pct >= 0 ? 'up' : 'down'}`;
+    } else {
+      trendEl.textContent = t('kpi_today');
+      trendEl.className = 'stat-trend neutral';
+    }
+  }
   if (posTodayEl)   posTodayEl.textContent   = _privacyMasked
-    ? 'مبيعات اليوم (POS): •••• DZD'
-    : `مبيعات اليوم (POS): ${Number(stats.todayPosRevenue || 0).toLocaleString('en-US')} DZD`;
+    ? t('chart_pos_today_masked')
+    : t('chart_pos_today', { val: `${Number(stats.todayPosRevenue || 0).toLocaleString('en-US')} DZD` });
 }
 
 // ─── Chart 1: 6-Month Revenue (Subscriptions + POS Sales) ────────────────────
@@ -198,7 +428,7 @@ function renderRevenueChart(rows) {
       labels,
       datasets: [
         {
-          label: 'الاشتراكات (DZD)',
+          label: t('ds_subs'),
           data: subData,
           backgroundColor: subGrad,
           borderColor: '#22d3ee',
@@ -208,7 +438,7 @@ function renderRevenueChart(rows) {
           maxBarThickness: 28,
         },
         {
-          label: 'مبيعات POS (DZD)',
+          label: t('ds_pos'),
           data: posData,
           backgroundColor: posGrad,
           borderColor: '#a78bfa',
@@ -286,7 +516,8 @@ function renderGoalsChart(rows) {
   canvas.classList.remove('hidden');
   empty?.classList.add('hidden');
 
-  const labels = rows.map((r) => GOAL_LABELS[r.goal] || r.goal);
+  const goalLabels = getGoalLabels();
+  const labels = rows.map((r) => goalLabels[r.goal] || r.goal);
   const data   = rows.map((r) => Number(r.count));
   const colors = rows.map((_, i) => GOAL_COLORS[i % GOAL_COLORS.length]);
 
@@ -339,7 +570,7 @@ function renderGoalsChart(rows) {
           borderWidth: 1,
           padding: 10,
           callbacks: {
-            label: (item) => ` ${item.label}: ${item.raw} عضو`,
+            label: (item) => ` ${item.label}: ${item.raw} ${t('unit_member')}`,
           },
         },
       },
@@ -375,7 +606,7 @@ function renderPeakHoursChart(rows) {
       labels,
       datasets: [
         {
-          label: 'عدد الزيارات',
+          label: t('ds_visits'),
           data,
           borderColor: '#10b981',
           backgroundColor: grad,
@@ -401,7 +632,7 @@ function renderPeakHoursChart(rows) {
           borderWidth: 1,
           padding: 10,
           callbacks: {
-            label: (item) => ` ${item.raw} زيارة`,
+            label: (item) => ` ${item.raw} ${t('unit_visit')}`,
           },
         },
       },
@@ -432,23 +663,22 @@ function bindAiInsightsButton() {
 
   btn.addEventListener('click', async () => {
     if (!navigator.onLine) {
-      showToast('error', 'وضع عدم الاتصال', 'يتطلب مستشار الذكاء الاصطناعي اتصالاً بالإنترنت');
+      showToast('error', t('err_offline'), t('msg_offline_ai'));
       return;
     }
     btn.disabled = true;
-    const origText = btn.textContent;
-    btn.textContent = 'جاري التحليل...';
-    body.innerHTML = `<div class="ai-insights-empty">جاري تحليل مؤشرات النادي عبر Gemini 2.5 Flash...</div>`;
+    btn.textContent = t('ai_advisor_analyzing');
+    body.innerHTML = `<div class="ai-insights-empty">${t('ai_advisor_loading')}</div>`;
 
     try {
-      const res = await window.gymAPI.getAiInsights();
+      const res = await window.gymAPI.getAiInsights(getLang());
       if (!res?.success) {
         if (res?.error === 'GEMINI_API_KEY_MISSING') {
-          showToast('error', 'مفتاح API مفقود', 'أضف مفتاح Gemini API من إعدادات المدرب الذكي');
+          showToast('error', t('toast_error'), 'API Key Missing');
         } else {
-          showToast('error', 'فشل التحليل', res?.error || 'تعذّر توليد التوصيات');
+          showToast('error', t('toast_error'), res?.error || t('ai_advisor_fail'));
         }
-        body.innerHTML = `<div class="ai-insights-empty">تعذّر التحليل. تأكد من مفتاح Gemini API وحاول مجدداً.</div>`;
+        body.innerHTML = `<div class="ai-insights-empty">${t('ai_advisor_fail')}</div>`;
         return;
       }
 
@@ -461,16 +691,16 @@ function bindAiInsightsButton() {
             <div class="ai-insight-item">
               <div class="ai-insight-title"><span>${i + 1}.</span> ${escHtml(r.title)}</div>
               <div class="ai-insight-action">${escHtml(r.action)}</div>
-              <div class="ai-insight-impact">الأثر المتوقع: ${escHtml(r.impact)}</div>
+              <div class="ai-insight-impact">${t('ai_advisor_impact')} ${escHtml(r.impact)}</div>
             </div>
           `).join('')}
         </div>
       `;
     } catch {
-      showToast('error', 'خطأ', 'حدث خطأ أثناء تحليل أداء الصالة');
+      showToast('error', t('toast_error'), t('ai_advisor_fail'));
     } finally {
       btn.disabled = false;
-      btn.textContent = origText;
+      btn.textContent = t('ai_advisor_btn');
     }
   });
 }
@@ -481,25 +711,26 @@ function renderExpirationAlerts(alerts) {
   const countEl = document.getElementById('expiry-alerts-count');
   if (!listEl) return;
 
-  if (countEl) countEl.textContent = `${alerts.length} تنبيه`;
+  if (countEl) countEl.textContent = t('alerts_count', { n: alerts.length });
 
   if (!alerts.length) {
     listEl.innerHTML = `
       <div class="alerts-empty">
         <span class="alerts-empty-icon">✅</span>
-        <p>جميع الاشتراكات في حالة ممتازة، لا توجد تنبيهات حالياً.</p>
+        <p>${t('alerts_empty')}</p>
       </div>
     `;
     return;
   }
 
+  const isEn = getLang() === 'en';
   listEl.innerHTML = alerts.map((item) => {
     const isExpired = item.status === 'expired' || item.days_remaining < 0;
     const badgeText = isExpired
-      ? `منتهي منذ ${Math.abs(item.days_remaining)} يوم`
+      ? (isEn ? `Expired ${Math.abs(item.days_remaining)}d ago` : `منتهي منذ ${Math.abs(item.days_remaining)} يوم`)
       : item.days_remaining === 0
-        ? 'ينتهي اليوم'
-        : `متبقي ${item.days_remaining} يوم`;
+        ? (isEn ? 'Expires Today' : 'ينتهي اليوم')
+        : (isEn ? `${item.days_remaining}d left` : `متبقي ${item.days_remaining} يوم`);
     const badgeCls = isExpired ? 'badge-expired' : 'badge-warning';
 
     return `
@@ -508,9 +739,9 @@ function renderExpirationAlerts(alerts) {
         <div class="alert-member">
           <div class="alert-name">${escHtml(item.full_name)}</div>
           <div class="alert-meta">
-            <span>${escHtml(item.plan_name)}</span>
+            <span>${escHtml(translatePlanName(item.plan_name))}</span>
             <span>·</span>
-            <span class="mono">${escHtml(item.phone || 'بدون هاتف')}</span>
+            <span class="mono">${escHtml(item.phone || (isEn ? 'No phone' : 'بدون هاتف'))}</span>
           </div>
         </div>
         <span class="badge ${badgeCls}">${badgeText}</span>
@@ -521,18 +752,18 @@ function renderExpirationAlerts(alerts) {
             data-name="${escAttr(item.full_name)}"
             data-days="${item.days_remaining}"
             data-end="${escAttr(item.end_date)}"
-            title="نسخ رسالة تذكير واتساب"
+            title="${isEn ? 'Copy WhatsApp Reminder' : 'نسخ رسالة تذكير واتساب'}"
           >
-            نسخ تذكير واتساب
+            ${isEn ? 'WhatsApp' : 'نسخ تذكير واتساب'}
           </button>
           <button
             class="glass-btn glass-btn-xs glass-btn-primary btn-alert-renew"
             type="button"
             data-id="${item.id}"
             data-name="${escAttr(item.full_name)}"
-            title="تجديد الاشتراك"
+            title="${t('btn_renew')}"
           >
-            تجديد
+            ${t('btn_renew')}
           </button>
         </div>
       </div>
@@ -567,7 +798,7 @@ function bindAlertActions() {
         : `السلام عليكم ${name}، نود تذكيركم بأن اشتراككم في النادي الرياضي سينتهي قريباً (${days === 0 ? 'اليوم' : `خلال ${days} أيام`} - ${end}). يسعدنا تواصلكم لتجديد الاشتراك! 💪`;
 
       await window.gymAPI.copyToClipboard(msg);
-      showToast('success', 'تم النسخ', `تم نسخ رسالة التذكير الخاصة بـ ${name} إلى الحافظة`);
+      showToast('success', t('msg_copied_title'), t('msg_wa_copied', { name }));
     }
   });
 }
@@ -586,7 +817,7 @@ function buildLast6Months() {
 
 function formatMonthLabel(ym) {
   const [y, m] = ym.split('-').map(Number);
-  return new Date(y, m - 1, 1).toLocaleDateString('ar-DZ-u-nu-latn', { month: 'short', year: '2-digit' });
+  return new Date(y, m - 1, 1).toLocaleDateString(getDateLocale(), { month: 'short', year: '2-digit' });
 }
 
 function escHtml(v) {

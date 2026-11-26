@@ -142,6 +142,20 @@ function initDatabase(customPath) {
       created_at TEXT DEFAULT (datetime('now', 'localtime'))
     );
 
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_name TEXT NOT NULL,
+      user_role TEXT NOT NULL,
+      action_type TEXT NOT NULL,
+      details TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now', 'localtime'))
+    );
+
     CREATE TABLE IF NOT EXISTS progress_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       member_id INTEGER NOT NULL,
@@ -177,6 +191,8 @@ function initDatabase(customPath) {
     CREATE INDEX IF NOT EXISTS idx_sales_product_id ON sales(product_id);
     CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(sale_date);
     CREATE INDEX IF NOT EXISTS idx_day_passes_date ON day_passes(pass_date);
+    CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_logs(created_at);
+    CREATE INDEX IF NOT EXISTS idx_audit_action_type ON audit_logs(action_type);
   `);
 
   runMigrations(db);
@@ -200,6 +216,26 @@ function initDatabase(customPath) {
     `).run('المدير العام', 'admin', hashPassword('admin123'));
   }
 
+  // Seed default application settings
+  const defaultSettings = {
+    gym_name: 'Smart Gym',
+    gym_phone: '',
+    gym_address: '',
+    gym_logo: '',
+    accent_color: '#22d3ee',
+    glass_intensity: 'medium',
+    day_pass_price: '200',
+    cooldown_hours: '24',
+    voice_enabled: '1',
+    gemini_api_key: '',
+    arduino_port: '',
+    relay_duration_sec: '4',
+  };
+  const insSetting = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
+  for (const [k, v] of Object.entries(defaultSettings)) {
+    insSetting.run(k, v);
+  }
+
   dbInstance = db;
   return dbInstance;
 }
@@ -218,10 +254,28 @@ function closeDatabase() {
   }
 }
 
+function logAudit({ userName, userRole, actionType, details }) {
+  try {
+    const db = getDb();
+    db.prepare(`
+      INSERT INTO audit_logs (user_name, user_role, action_type, details, created_at)
+      VALUES (?, ?, ?, ?, datetime('now', 'localtime'))
+    `).run(
+      String(userName || 'System'),
+      String(userRole || 'system'),
+      String(actionType || 'INFO'),
+      String(details || '')
+    );
+  } catch (err) {
+    console.error('[Audit Log Error]:', err?.message || err);
+  }
+}
+
 module.exports = {
   initDatabase,
   getDb,
   closeDatabase,
   hashPassword,
   verifyPassword,
+  logAudit,
 };

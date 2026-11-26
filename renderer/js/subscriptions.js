@@ -2,15 +2,18 @@
 // Subscriptions list, Freeze/Unfreeze, Partial Payments & Debt Settlement
 import { openModal, closeModal, showToast, confirmDialog, renderAvatarHtml, unwrapIpc } from './app.js';
 import { isAdmin } from './auth.js';
+import { t, getLang, getDateLocale, translatePlanName } from './i18n.js';
 
-const PLANS = [
-  { key: '1month',   label: 'شهر واحد',   days: 30  },
-  { key: '3months',  label: '3 أشهر',      days: 90  },
-  { key: '6months',  label: '6 أشهر',      days: 180 },
-  { key: '1year',    label: 'سنة كاملة',   days: 365 },
-  { key: 'VIP',      label: 'VIP سنة',     days: 365 },
-  { key: 'custom',   label: 'مخصص',        days: null},
-];
+function getPlans() {
+  return [
+    { key: '1month',  label: t('plan_1month'),  days: 30  },
+    { key: '3months', label: t('plan_3months'), days: 90  },
+    { key: '6months', label: t('plan_6months'), days: 180 },
+    { key: '1year',   label: t('plan_1year'),   days: 365 },
+    { key: 'VIP',     label: t('plan_vip'),     days: 365 },
+    { key: 'custom',  label: t('plan_custom'),  days: null},
+  ];
+}
 
 let _currentFilter = 'all';
 let _boundToolbar  = false;
@@ -21,6 +24,11 @@ export async function initSubscriptions(opts = {}) {
   if (!_boundToolbar) {
     bindFilterTabs();
     bindAddBtn();
+    window.addEventListener('lang-changed', () => {
+      if (!document.getElementById('view-subscriptions')?.classList.contains('hidden')) {
+        loadSubscriptions(_currentFilter);
+      }
+    });
     _boundToolbar = true;
   }
   if (!_boundRows) {
@@ -43,7 +51,7 @@ async function loadSubscriptions(filter = 'all') {
     const subs = unwrapIpc(await window.gymAPI.getAllSubscriptions(filter), []);
     renderSubscriptions(subs);
   } catch (e) {
-    showToast('error', 'خطأ', 'تعذّر تحميل الاشتراكات');
+    showToast('error', t('toast_error'), t('toast_error'));
   } finally {
     setLoading(false);
   }
@@ -74,28 +82,28 @@ function renderSubscriptions(subs) {
           </div>
         </div>
       </td>
-      <td><span class="plan-chip">${escHtml(s.plan_name)}</span></td>
+      <td><span class="plan-chip">${escHtml(translatePlanName(s.plan_name))}</span></td>
       <td class="text-muted">${formatDate(s.start_date)}</td>
       <td class="text-muted">${formatDate(s.end_date)}</td>
       <td>
         ${badge}
-        ${s.total_frozen_days > 0 ? `<div class="member-id">تجميد: ${s.total_frozen_days} يوم</div>` : ''}
+        ${s.total_frozen_days > 0 ? `<div class="member-id">${t('lbl_freeze_days', { n: s.total_frozen_days })}</div>` : ''}
       </td>
       <td class="mono">
         <div>${Number(s.price).toLocaleString('en-US')} DZD</div>
-        ${hasDebt ? `<span class="badge badge-debt">متبقي: ${Number(s.amount_due).toLocaleString('en-US')} DZD</span>` : ''}
+        ${hasDebt ? `<span class="badge badge-debt">${t('lbl_remaining_debt', { val: Number(s.amount_due).toLocaleString('en-US') })}</span>` : ''}
       </td>
       <td>
         <div class="row-actions">
           ${s.status === 'active' ? (
             isFrozen
-              ? `<button class="glass-btn glass-btn-xs glass-btn-primary btn-unfreeze-sub" data-id="${s.id}" title="إلغاء التجميد وتمديد الاشتراك">فك التجميد</button>`
-              : `<button class="glass-btn glass-btn-xs btn-freeze-sub" data-id="${s.id}" title="تجميد الاشتراك مؤقتاً">تجميد ❄️</button>`
+              ? `<button class="glass-btn glass-btn-xs glass-btn-primary btn-unfreeze-sub" data-id="${s.id}">${t('btn_unfreeze')}</button>`
+              : `<button class="glass-btn glass-btn-xs btn-freeze-sub" data-id="${s.id}">${t('btn_freeze')}</button>`
           ) : ''}
-          ${hasDebt && isAdmin() ? `<button class="glass-btn glass-btn-xs btn-settle-debt" data-id="${s.id}" title="تسوية المبلغ المتبقي">تسوية الدين</button>` : ''}
+          ${hasDebt && isAdmin() ? `<button class="glass-btn glass-btn-xs btn-settle-debt" data-id="${s.id}">${t('btn_settle_debt')}</button>` : ''}
           <button class="glass-btn glass-btn-xs btn-renew-sub"
-            data-member-id="${s.member_id}" data-member-name="${escAttr(s.full_name)}" title="تجديد">
-            تجديد
+            data-member-id="${s.member_id}" data-member-name="${escAttr(s.full_name)}" title="${t('btn_renew')}">
+            ${t('btn_renew')}
           </button>
           ${isAdmin() ? `
             <button class="glass-btn glass-btn-xs btn-danger btn-delete-sub" data-id="${s.id}" title="حذف">
@@ -140,11 +148,11 @@ function bindRowActions() {
       try {
         const res = await window.gymAPI.freezeSubscription(Number(freezeBtn.dataset.id));
         if (res?.changes > 0) {
-          showToast('success', 'تم التجميد', 'تم تجميد الاشتراك مؤقتاً');
+          showToast('success', t('toast_success'), t('msg_sub_frozen'));
           await loadSubscriptions(_currentFilter);
         }
       } catch {
-        showToast('error', 'خطأ', 'تعذّر تجميد الاشتراك');
+        showToast('error', t('toast_error'), t('toast_error'));
       }
       return;
     }
@@ -153,27 +161,25 @@ function bindRowActions() {
       try {
         const res = await window.gymAPI.unfreezeSubscription(Number(unfreezeBtn.dataset.id));
         if (res?.changes > 0) {
-          showToast('success', 'تم فك التجميد', `تم تمديد الاشتراك بـ ${res.frozen_days} يوم حتى ${formatDate(res.new_end_date)}`);
+          showToast('success', t('toast_success'), t('msg_sub_unfrozen', { days: res.frozen_days, date: formatDate(res.new_end_date) }));
           await loadSubscriptions(_currentFilter);
-        } else {
-          showToast('error', 'تنبيه', 'الاشتراك غير مجمّد حالياً');
         }
       } catch (err) {
-        showToast('error', 'خطأ', 'تعذّر فك تجميد الاشتراك');
+        showToast('error', t('toast_error'), t('toast_error'));
       }
       return;
     }
 
     if (settleBtn) {
-      if (!isAdmin()) { showToast('error', 'غير مصرح', 'تسوية الديون متاحة للمدير العام فقط'); return; }
+      if (!isAdmin()) return;
       try {
         const res = await window.gymAPI.settleSubscriptionDebt(Number(settleBtn.dataset.id));
         if (res?.changes > 0) {
-          showToast('success', 'تمت التسوية', 'تم تسديد المبلغ المتبقي بالكامل');
+          showToast('success', t('toast_success'), t('msg_debt_settled'));
           await loadSubscriptions(_currentFilter);
         }
       } catch {
-        showToast('error', 'خطأ', 'تعذّر تسوية الدين');
+        showToast('error', t('toast_error'), t('toast_error'));
       }
       return;
     }
@@ -185,16 +191,16 @@ function bindRowActions() {
 
     if (deleteBtn) {
       const id = Number(deleteBtn.dataset.id);
-      const confirmed = await confirmDialog('هل تريد حذف هذا الاشتراك؟');
+      const confirmed = await confirmDialog(t('confirm_delete_sub'));
       if (!confirmed) return;
       try {
         const res = await window.gymAPI.deleteSubscription(id);
         if (res?.changes > 0) {
-          showToast('success', 'تم الحذف', 'تم حذف الاشتراك');
+          showToast('success', t('toast_deleted'), t('msg_sub_deleted'));
           await loadSubscriptions(_currentFilter);
         }
       } catch {
-        showToast('error', 'خطأ', 'تعذّر حذف الاشتراك');
+        showToast('error', t('toast_error'), t('toast_error'));
       }
     }
   });
@@ -206,7 +212,7 @@ export async function openSubModal(preselectedMemberId = null) {
   try {
     members = unwrapIpc(await window.gymAPI.getMembersSimple(), []);
   } catch {
-    showToast('error', 'خطأ', 'تعذّر تحميل قائمة الأعضاء');
+    showToast('error', t('toast_error'), t('toast_error'));
     return;
   }
   const today   = new Date().toISOString().split('T')[0];
@@ -215,57 +221,58 @@ export async function openSubModal(preselectedMemberId = null) {
     `<option value="${m.id}" ${m.id === preselectedMemberId ? 'selected' : ''}>${escHtml(m.full_name)} — ${escHtml(m.barcode)}</option>`
   ).join('');
 
+  const PLANS = getPlans();
   const planOptions = PLANS.map((p) =>
-    `<option value="${p.key}">${p.label}${p.days ? ` (${p.days} يوم)` : ''}</option>`
+    `<option value="${p.key}">${p.label}${p.days ? ` (${p.days}${getLang() === 'en' ? 'd' : ' يوم'})` : ''}</option>`
   ).join('');
 
   const html = `
     <form id="sub-form" class="modal-form" autocomplete="off" novalidate>
       <div class="form-grid-2">
         <div class="form-group form-col-2">
-          <label class="form-label">العضو <span class="req">*</span></label>
+          <label class="form-label">${t('lbl_member')} <span class="req">*</span></label>
           <select class="glass-field" name="member_id" id="sub-member-select" required>
-            <option value="">— اختر العضو —</option>
+            <option value="">${t('ai_select_member_opt')}</option>
             ${memberOptions}
           </select>
         </div>
         <div class="form-group">
-          <label class="form-label">الباقة <span class="req">*</span></label>
+          <label class="form-label">${t('lbl_plan')} <span class="req">*</span></label>
           <select class="glass-field" name="plan_key" id="plan-select" required>
             ${planOptions}
           </select>
         </div>
         <div class="form-group">
-          <label class="form-label">الأيام المخصصة</label>
+          <label class="form-label">${t('lbl_custom_days')}</label>
           <input class="glass-field" type="number" name="custom_days" id="custom-days-input"
-            min="1" max="1095" value="30" placeholder="عدد الأيام" disabled />
+            min="1" max="1095" value="30" placeholder="${t('ph_custom_days')}" disabled />
         </div>
         <div class="form-group">
-          <label class="form-label">السعر الإجمالي (DZD) <span class="req">*</span></label>
+          <label class="form-label">${t('lbl_total_price')} <span class="req">*</span></label>
           <input class="glass-field" type="number" name="price" id="sub-price-input" min="0" step="10" value="" placeholder="2500" required />
         </div>
         <div class="form-group">
-          <label class="form-label">المبلغ المدفوع (DZD)</label>
-          <input class="glass-field" type="number" name="amount_paid" id="sub-paid-input" min="0" step="10" value="" placeholder="المدفوع الآن (اتركه للدفع الكامل)" />
+          <label class="form-label">${t('lbl_amount_paid')}</label>
+          <input class="glass-field" type="number" name="amount_paid" id="sub-paid-input" min="0" step="10" value="" placeholder="${t('ph_amount_paid')}" />
         </div>
         <div class="form-group">
-          <label class="form-label">تاريخ البداية</label>
+          <label class="form-label">${t('lbl_start_date')}</label>
           <input class="glass-field" type="date" name="start_date" value="${today}" />
         </div>
         <div class="form-group">
-          <label class="form-label">الاسم المعروض للباقة</label>
+          <label class="form-label">${t('lbl_plan_display_name')}</label>
           <input class="glass-field" type="text" name="plan_name" id="plan-name-input"
-            placeholder="شهر واحد" value="${PLANS[0].label}" />
+            placeholder="${PLANS[0].label}" value="${PLANS[0].label}" />
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="glass-btn" id="btn-cancel-sub">إلغاء</button>
-        <button type="submit" class="glass-btn glass-btn-primary">تفعيل الاشتراك</button>
+        <button type="button" class="glass-btn" id="btn-cancel-sub">${t('btn_cancel')}</button>
+        <button type="submit" class="glass-btn glass-btn-primary">${t('btn_activate_sub')}</button>
       </div>
     </form>
   `;
 
-  openModal('إضافة / تجديد اشتراك', html);
+  openModal(t('modal_add_sub'), html);
   document.getElementById('btn-cancel-sub').addEventListener('click', closeModal);
 
   const planSel   = document.getElementById('plan-select');
@@ -293,9 +300,9 @@ export async function openSubModal(preselectedMemberId = null) {
     const fd   = new FormData(e.target);
     const data = Object.fromEntries(fd.entries());
 
-    if (!data.member_id) { showToast('error', 'خطأ', 'يرجى اختيار العضو'); return; }
+    if (!data.member_id) { showToast('error', t('toast_error'), t('msg_choose_member')); return; }
     if (data.price === '' || isNaN(parseFloat(data.price)) || parseFloat(data.price) < 0) {
-      showToast('error', 'خطأ', 'يرجى إدخال سعر صحيح');
+      showToast('error', t('toast_error'), t('msg_enter_valid_price'));
       return;
     }
 
@@ -306,14 +313,14 @@ export async function openSubModal(preselectedMemberId = null) {
       if (result?.id) {
         closeModal();
         const memberName = members.find((m) => m.id === Number(data.member_id))?.full_name || '';
-        const dueNote = result.amount_due > 0 ? ` (دين متبقي: ${Number(result.amount_due).toLocaleString('en-US')} DZD)` : '';
-        showToast('success', 'تم التفعيل', `تم تفعيل اشتراك ${memberName} حتى ${formatDate(result.end_date)}${dueNote}`);
+        const dueNote = result.amount_due > 0 ? ` (${t('lbl_remaining_debt', { val: Number(result.amount_due).toLocaleString('en-US') })})` : '';
+        showToast('success', t('toast_success'), t('msg_sub_activated', { name: memberName, date: formatDate(result.end_date) }) + dueNote);
         await loadSubscriptions(_currentFilter);
       } else {
-        showToast('error', 'خطأ', 'تعذّر تفعيل الاشتراك');
+        showToast('error', t('toast_error'), t('toast_error'));
       }
     } catch {
-      showToast('error', 'خطأ', 'حدث خطأ أثناء تفعيل الاشتراك');
+      showToast('error', t('toast_error'), t('toast_error'));
     } finally {
       if (submitBtn) submitBtn.disabled = false;
     }
@@ -332,16 +339,16 @@ function escAttr(v) {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 function statusBadge(status, days, isFrozen) {
-  if (isFrozen === 1)                   return `<span class="badge badge-frozen">مجمّد ❄️</span>`;
-  if (status === 'active' && days > 3)  return `<span class="badge badge-active">نشط · ${days} يوم</span>`;
-  if (status === 'active' && days <= 3) return `<span class="badge badge-warning">ينتهي · ${days} يوم</span>`;
-  if (status === 'expired')             return `<span class="badge badge-expired">منتهي</span>`;
+  if (isFrozen === 1)                   return `<span class="badge badge-frozen">${t('status_frozen')}</span>`;
+  if (status === 'active' && days > 3)  return `<span class="badge badge-active">${t('status_active_days', { days })}</span>`;
+  if (status === 'active' && days <= 3) return `<span class="badge badge-warning">${t('status_expiring_days', { days })}</span>`;
+  if (status === 'expired')             return `<span class="badge badge-expired">${t('status_expired')}</span>`;
   return `<span class="badge badge-none">—</span>`;
 }
 
 function formatDate(d) {
   if (!d) return '—';
-  return new Date(d).toLocaleDateString('ar-DZ-u-nu-latn', { year: 'numeric', month: 'short', day: 'numeric' });
+  return new Date(d).toLocaleDateString(getDateLocale(), { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
 function setLoading(on) {

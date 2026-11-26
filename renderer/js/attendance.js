@@ -3,6 +3,7 @@
 
 import { openModal, closeModal, showToast, renderAvatarHtml, unwrapIpc } from './app.js';
 import { isAdmin } from './auth.js';
+import { t, getDateLocale, translatePlanName } from './i18n.js';
 
 let _logRefreshTimer = null;
 let _inputsBound     = false;
@@ -11,6 +12,12 @@ let _inputsBound     = false;
 export function initAttendance() {
   if (!_inputsBound) {
     bindAttendanceInput();
+    window.addEventListener('lang-changed', () => {
+      refreshHardwareBadge();
+      if (!document.getElementById('view-attendance')?.classList.contains('hidden')) {
+        loadTodayLog();
+      }
+    });
     _inputsBound = true;
   }
   loadTodayLog();
@@ -58,7 +65,7 @@ export async function processCheckin(barcode, options = {}) {
   try {
     result = await window.gymAPI.checkIn(barcode, options);
   } catch (err) {
-    showToast('error', 'خطأ في الاتصال', 'تعذّر التحقق من الباركود');
+    showToast('error', t('toast_error'), t('msg_checkin_conn_err'));
     return;
   }
 
@@ -82,7 +89,7 @@ function showCheckinSuccess(member, days, sub, door = null, isOverride = false) 
   const overlay = document.getElementById('checkin-overlay');
   if (!overlay) return;
 
-  const timeStr = new Date().toLocaleTimeString('ar-DZ-u-nu-latn', { hour: '2-digit', minute: '2-digit' });
+  const timeStr = new Date().toLocaleTimeString(getDateLocale(), { hour: '2-digit', minute: '2-digit' });
   const greetingText = member.gender === 'male'
     ? `Welcome Mr. ${member.full_name}`
     : `Welcome ${member.full_name}`;
@@ -90,14 +97,14 @@ function showCheckinSuccess(member, days, sub, door = null, isOverride = false) 
   speakEnglish(greetingText);
 
   const doorBadgeHtml = door?.simulation
-    ? `<span class="door-unlocked-badge door-sim-mode">Door Unlocked 🔓 <small>(محاكاة)</small></span>`
+    ? `<span class="door-unlocked-badge door-sim-mode">Door Unlocked 🔓 <small>${t('checkin_sim_label')}</small></span>`
     : `<span class="door-unlocked-badge">Door Unlocked 🔓</span>`;
 
   const amountDue = Number(sub.amount_due || 0);
   const debtHtml = amountDue > 0
     ? `<div class="checkin-debt-bar" id="checkin-debt-bar">
-         <span class="badge badge-debt">رصيد غير مدفوع: ${amountDue.toLocaleString('en-US')} DZD</span>
-         ${isAdmin() ? `<button type="button" class="glass-btn glass-btn-xs btn-settle-debt" id="btn-checkin-settle-debt">تسوية الدين</button>` : ''}
+         <span class="badge badge-debt">${t('checkin_unpaid', { val: amountDue.toLocaleString('en-US') })}</span>
+         ${isAdmin() ? `<button type="button" class="glass-btn glass-btn-xs btn-settle-debt" id="btn-checkin-settle-debt">${t('btn_settle_debt')}</button>` : ''}
        </div>`
     : '';
 
@@ -110,17 +117,17 @@ function showCheckinSuccess(member, days, sub, door = null, isOverride = false) 
       <div class="checkin-greeting">${escHtml(greetingText)}</div>
       <h2 class="checkin-name">${escHtml(member.full_name)}</h2>
       <div class="checkin-badges-row">
-        <span class="badge badge-active checkin-plan-badge">${escHtml(sub.plan_name)}</span>
+        <span class="badge badge-active checkin-plan-badge">${escHtml(translatePlanName(sub.plan_name))}</span>
         ${doorBadgeHtml}
-        ${isOverride ? `<span class="badge badge-warning">تجاوز يدوي</span>` : ''}
+        ${isOverride ? `<span class="badge badge-warning">${t('badge_override')}</span>` : ''}
       </div>
       ${debtHtml}
       <div class="checkin-meta">
         <span class="checkin-time">${timeStr}</span>
         <span class="checkin-sep">·</span>
-        <span class="checkin-days">متبقٍ <strong>${days}</strong> يوم</span>
+        <span class="checkin-days">${t('checkin_days_left', { days })}</span>
       </div>
-      <p class="checkin-label-success">تم تسجيل الحضور بنجاح ✓</p>
+      <p class="checkin-label-success">${t('checkin_success_label')}</p>
     </div>
   `;
 
@@ -132,11 +139,11 @@ function showCheckinSuccess(member, days, sub, door = null, isOverride = false) 
       const res = await window.gymAPI.settleSubscriptionDebt(sub.id);
       if (res?.changes > 0) {
         const bar = document.getElementById('checkin-debt-bar');
-        if (bar) bar.innerHTML = `<span class="badge badge-active">تمت تسوية الدين ✓</span>`;
-        showToast('success', 'تمت التسوية', `تم تسديد دين ${member.full_name} بالكامل`);
+        if (bar) bar.innerHTML = `<span class="badge badge-active">${t('checkin_debt_cleared')}</span>`;
+        showToast('success', t('toast_success'), t('msg_debt_settled'));
       }
     } catch {
-      showToast('error', 'خطأ', 'تعذّر تسوية الدين');
+      showToast('error', t('toast_error'), t('toast_error'));
     }
   });
 }
@@ -149,7 +156,7 @@ function showCheckinCooldownWarning(result) {
   const member = result.member || {};
   const hoursAgo = Number(result.hours_ago ?? 0);
   const lastTime = result.last_checkin
-    ? new Date(result.last_checkin).toLocaleString('ar-DZ-u-nu-latn', {
+    ? new Date(result.last_checkin).toLocaleString(getDateLocale(), {
         hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short',
       })
     : '—';
@@ -163,16 +170,16 @@ function showCheckinCooldownWarning(result) {
         ${renderAvatarHtml(member.full_name, member.photo_path, 'avatar-amber', 'avatar-xl')}
       </div>
       <h2 class="checkin-name">${escHtml(member.full_name)}</h2>
-      <p class="checkin-warning-title">تم تسجيل حضور هذا العضو مسبقاً (منذ ${hoursAgo} ساعة)</p>
+      <p class="checkin-warning-title">${t('checkin_cooldown_msg', { h: hoursAgo })}</p>
       <div class="checkin-meta">
-        <span>آخر دخول:</span>
+        <span>${t('checkin_last_entry')}</span>
         <strong class="mono">${escHtml(lastTime)}</strong>
       </div>
       <div class="checkin-override-actions">
         <button class="glass-btn glass-btn-warning" id="btn-checkin-override" type="button">
-          تجاوز وتسجيل حضور يدوي (Manual Override)
+          ${t('btn_manual_override')}
         </button>
-        <button class="glass-btn checkin-dismiss" id="checkin-dismiss-btn" type="button">إغلاق</button>
+        <button class="glass-btn checkin-dismiss" id="checkin-dismiss-btn" type="button">${t('btn_close')}</button>
       </div>
     </div>
   `;
@@ -192,12 +199,12 @@ function showCheckinError(errorCode, member) {
   if (!overlay) return;
 
   const messages = {
-    not_found:     { title: 'باركود غير موجود',     body: 'لم يتم العثور على عضو بهذا الباركود في النظام.', voice: 'Access denied' },
-    no_active_sub: { title: 'الاشتراك منتهي',       body: `اشتراك ${member?.full_name || ''} غير نشط أو منتهي الصلاحية.`, voice: 'Subscription expired' },
-    frozen:        { title: 'الاشتراك مجمّد مؤقتاً', body: `اشتراك ${member?.full_name || ''} مجمّد حالياً. يرجى فك التجميد للدخول.`, voice: 'Subscription frozen' },
-    empty:         { title: 'باركود فارغ',           body: 'الرجاء مسح الباركود أو إدخاله يدوياً.', voice: 'Access denied' },
+    not_found:     { title: t('err_not_found_title'), body: t('err_not_found_body'), voice: 'Access denied' },
+    no_active_sub: { title: t('err_no_sub_title'),    body: t('err_no_sub_body', { name: member?.full_name || '' }), voice: 'Subscription expired' },
+    frozen:        { title: t('err_frozen_title'),    body: t('err_frozen_body', { name: member?.full_name || '' }), voice: 'Subscription frozen' },
+    empty:         { title: t('err_empty_title'),     body: t('err_empty_body'), voice: 'Access denied' },
   };
-  const msg = messages[errorCode] || { title: 'تم الرفض', body: '', voice: 'Access denied' };
+  const msg = messages[errorCode] || { title: t('err_denied_title'), body: '', voice: 'Access denied' };
 
   speakEnglish(msg.voice);
 
@@ -214,7 +221,7 @@ function showCheckinError(errorCode, member) {
       }
       <h2 class="checkin-name">${msg.title}</h2>
       <p class="checkin-error-body">${escHtml(msg.body)}</p>
-      <button class="glass-btn checkin-dismiss" id="checkin-dismiss-btn" type="button">إغلاق</button>
+      <button class="glass-btn checkin-dismiss" id="checkin-dismiss-btn" type="button">${t('btn_close')}</button>
     </div>
   `;
 
@@ -232,6 +239,7 @@ if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
 }
 
 function speakEnglish(text) {
+  if (window.__gymSettings?.voice_enabled === '0') return;
   if (!('speechSynthesis' in window) || !text) return;
   try {
     window.speechSynthesis.cancel();
@@ -282,11 +290,11 @@ async function loadTodayLog() {
     const count = document.getElementById('today-count');
     if (!tbody) return;
 
-    if (count) count.textContent = `${log.length} زيارة اليوم`;
+    if (count) count.textContent = t('today_count', { n: log.length });
 
     tbody.innerHTML = log.length
       ? log.map((row, i) => {
-          const time = new Date(row.check_in_time).toLocaleTimeString('ar-DZ-u-nu-latn', { hour: '2-digit', minute: '2-digit' });
+          const time = new Date(row.check_in_time).toLocaleTimeString(getDateLocale(), { hour: '2-digit', minute: '2-digit' });
           return `
             <tr>
               <td class="text-muted" style="width:40px">${i + 1}</td>
@@ -294,7 +302,7 @@ async function loadTodayLog() {
                 <div class="member-cell">
                   ${renderAvatarHtml(row.full_name, row.photo_path, 'avatar-emerald')}
                   <span>${escHtml(row.full_name)}</span>
-                  ${row.is_override === 1 ? `<span class="badge badge-warning">تجاوز يدوي</span>` : ''}
+                  ${row.is_override === 1 ? `<span class="badge badge-warning">${t('badge_override')}</span>` : ''}
                 </div>
               </td>
               <td class="mono">${escHtml(row.barcode)}</td>
@@ -302,7 +310,7 @@ async function loadTodayLog() {
             </tr>
           `;
         }).join('')
-      : `<tr><td colspan="4" class="empty-cell">لا توجد زيارات مسجّلة اليوم</td></tr>`;
+      : `<tr><td colspan="4" class="empty-cell">${t('today_empty')}</td></tr>`;
   } catch (e) {
     // Silently fail while in background
   }
@@ -346,10 +354,10 @@ export async function refreshHardwareBadge() {
   try {
     const status = await window.gymAPI.getHardwareStatus();
     if (status.connected) {
-      badge.textContent = `قفل الباب متصل (${status.port})`;
+      badge.textContent = t('hw_connected', { port: status.port });
       badge.className = 'badge badge-active hardware-sim-badge';
     } else {
-      badge.textContent = 'Hardware Offline / Simulation Mode';
+      badge.textContent = t('hw_offline');
       badge.className = 'badge badge-warning hardware-sim-badge';
     }
   } catch {}
@@ -366,12 +374,12 @@ export async function openHardwareSettingsModal() {
     ports = unwrapIpc(portsRes, []);
     status = statusRes || status;
   } catch {
-    showToast('error', 'خطأ', 'تعذّر قراءة حالة المنافذ');
+    showToast('error', t('toast_error'), t('toast_error'));
     return;
   }
 
   const buildPortOptions = (list, selected) => {
-    const base = `<option value="">— وضع المحاكاة (بدون جهاز) —</option>`;
+    const base = `<option value="">${t('hw_sim_opt')}</option>`;
     return base + list.map((p) => `
       <option value="${escHtml(p.path)}" ${p.path === selected ? 'selected' : ''}>
         ${escHtml(p.friendlyName || p.path)}
@@ -383,33 +391,31 @@ export async function openHardwareSettingsModal() {
     <div class="modal-form">
       <div class="hardware-status-banner">
         <span class="badge ${status.connected ? 'badge-active' : 'badge-warning'}" id="hw-modal-badge">
-          ${status.connected ? `متصل (${escHtml(status.port)})` : 'Hardware Offline / Simulation Mode'}
+          ${status.connected ? t('hw_connected_short', { port: escHtml(status.port) }) : t('hw_offline')}
         </span>
         <span class="text-muted" style="font-size:0.78rem">Baud Rate: 9600</span>
       </div>
 
       <div class="form-group">
-        <label class="form-label">منفذ USB / COM (Arduino / ESP32)</label>
+        <label class="form-label">${t('hw_port_label')}</label>
         <div class="hw-port-row">
           <select class="glass-field" id="hw-port-select">
             ${buildPortOptions(ports, status.port)}
           </select>
-          <button type="button" class="glass-btn" id="btn-hw-refresh" title="تحديث المنافذ">تحديث</button>
+          <button type="button" class="glass-btn" id="btn-hw-refresh">${t('hw_refresh')}</button>
         </div>
-        <small class="form-hint">
-          يرسل التطبيق الأمر <code>OPEN\\n</code> عند مسح بطاقة NFC أو باركود فعّال لفتح الباب لمدة 4 ثوانٍ.
-        </small>
+        <small class="form-hint">${t('hw_hint')}</small>
       </div>
 
       <div class="modal-footer hw-modal-footer">
-        <button type="button" class="glass-btn glass-btn-primary" id="btn-hw-save">حفظ المنفذ</button>
+        <button type="button" class="glass-btn glass-btn-primary" id="btn-hw-save">${t('hw_save_port')}</button>
         <button type="button" class="glass-btn glass-btn-ai" id="btn-hw-test">Test Door Unlock 🔓</button>
-        <button type="button" class="glass-btn" id="btn-hw-close">إغلاق</button>
+        <button type="button" class="glass-btn" id="btn-hw-close">${t('btn_close')}</button>
       </div>
     </div>
   `;
 
-  openModal('إعدادات قفل الباب والأجهزة (USB Serial)', html);
+  openModal(t('hw_modal_title'), html);
 
   document.getElementById('btn-hw-close')?.addEventListener('click', closeModal);
 
@@ -418,9 +424,9 @@ export async function openHardwareSettingsModal() {
       const freshPorts = unwrapIpc(await window.gymAPI.listSerialPorts(), []);
       const sel = document.getElementById('hw-port-select');
       if (sel) sel.innerHTML = buildPortOptions(freshPorts, sel.value);
-      showToast('success', 'تم التحديث', `تم العثور على ${freshPorts.length} منفذ`);
+      showToast('success', t('toast_updated'), t('hw_ports_found', { n: freshPorts.length }));
     } catch {
-      showToast('error', 'خطأ', 'تعذّر تحديث قائمة المنافذ');
+      showToast('error', t('toast_error'), t('toast_error'));
     }
   });
 
@@ -429,10 +435,10 @@ export async function openHardwareSettingsModal() {
       const portVal = document.getElementById('hw-port-select')?.value || '';
       await window.gymAPI.setHardwarePort(portVal);
       await refreshHardwareBadge();
-      showToast('success', 'تم الحفظ', portVal ? `تم حفظ المنفذ ${portVal}` : 'تم تفعيل وضع المحاكاة');
+      showToast('success', t('toast_saved'), portVal ? t('hw_port_saved', { port: portVal }) : t('hw_sim_enabled'));
       closeModal();
     } catch {
-      showToast('error', 'خطأ', 'تعذّر حفظ المنفذ');
+      showToast('error', t('toast_error'), t('toast_error'));
     }
   });
 
@@ -441,40 +447,41 @@ export async function openHardwareSettingsModal() {
       const res = await window.gymAPI.testDoorUnlock();
       await refreshHardwareBadge();
       if (res?.hardware) {
-        showToast('success', 'Door Unlocked 🔓', `تم إرسال أمر الفتح إلى ${res.port}`);
+        showToast('success', 'Door Unlocked 🔓', t('msg_hw_door_sent', { port: res.port }));
       } else {
-        showToast('success', 'Door Unlocked (Simulation) 🔓', 'تمت محاكاة فتح الباب (لا يوجد جهاز متصل)');
+        showToast('success', 'Door Unlocked (Simulation) 🔓', t('msg_hw_door_sim'));
       }
     } catch {
-      showToast('error', 'خطأ', 'تعذّر اختبار فتح الباب');
+      showToast('error', t('toast_error'), t('toast_error'));
     }
   });
 }
 
 // ─── Single-Session / Day-Pass Gate Unlock Modal ─────────────────────────────
 export function openDayPassModal() {
+  const defaultPrice = Number(window.__gymSettings?.day_pass_price ?? 200) || 200;
   const html = `
     <form id="day-pass-form" class="modal-form" autocomplete="off">
       <div class="form-group">
-        <label class="form-label">اسم الزائر (اختياري)</label>
+        <label class="form-label">${t('daypass_guest_lbl')}</label>
         <input class="glass-field" type="text" name="guest_name" id="day-pass-guest"
-          placeholder="زائر - حصة واحدة" />
+          placeholder="${t('daypass_guest_ph')}" />
       </div>
       <div class="form-group">
-        <label class="form-label">سعر الحصة (DZD) <span class="req">*</span></label>
+        <label class="form-label">${t('daypass_price_lbl')} <span class="req">*</span></label>
         <input class="glass-field mono" type="number" name="price" id="day-pass-price"
-          min="0" step="10" value="200" required />
+          min="0" step="10" value="${defaultPrice}" required />
       </div>
       <div class="modal-footer">
-        <button type="button" class="glass-btn" id="btn-cancel-day-pass">إلغاء</button>
+        <button type="button" class="glass-btn" id="btn-cancel-day-pass">${t('btn_cancel')}</button>
         <button type="submit" class="glass-btn glass-btn-primary" id="btn-confirm-day-pass">
-          تأكيد الدفع وفتح البوابة 🔓
+          ${t('daypass_confirm_btn')}
         </button>
       </div>
     </form>
   `;
 
-  openModal('دفع حصة واحدة وفتح البوابة', html);
+  openModal(t('daypass_modal_title'), html);
   document.getElementById('btn-cancel-day-pass')?.addEventListener('click', closeModal);
 
   document.getElementById('day-pass-form')?.addEventListener('submit', async (e) => {
@@ -488,20 +495,34 @@ export function openDayPassModal() {
     try {
       const res = await window.gymAPI.recordDayPass(data);
       if (res?.success === false) {
-        showToast('error', 'خطأ', 'تعذّر تسجيل الحصة');
+        showToast('error', t('toast_error'), t('toast_error'));
         return;
       }
       closeModal();
       speakEnglish('Welcome');
       await refreshHardwareBadge();
-      const simNote = res?.door?.simulation ? ' (وضع المحاكاة)' : '';
+      const simNote = res?.door?.simulation ? ` ${t('checkin_sim_label')}` : '';
       showToast(
         'success',
-        `تم فتح البوابة 🔓${simNote}`,
-        `تم تسجيل حصة واحدة (${res.guest_name}) بمبلغ ${Number(res.price).toLocaleString('en-US')} DZD`
+        `${t('daypass_success_title')}${simNote}`,
+        t('daypass_success_msg', { name: res.guest_name, val: Number(res.price).toLocaleString('en-US') }),
+        8000,
+        {
+          label: t('btn_undo'),
+          onClick: async () => {
+            try {
+              const undoRes = await window.gymAPI.undoDayPass(res.id);
+              if (undoRes?.changes > 0) {
+                showToast('success', t('toast_deleted'), t('msg_daypass_undone'));
+              }
+            } catch {
+              showToast('error', t('toast_error'), t('toast_error'));
+            }
+          },
+        }
       );
     } catch {
-      showToast('error', 'خطأ', 'حدث خطأ أثناء تسجيل الحصة');
+      showToast('error', t('toast_error'), t('toast_error'));
     } finally {
       if (btn) btn.disabled = false;
     }

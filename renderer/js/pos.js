@@ -2,12 +2,15 @@
 // Lightweight Mini POS (Point of Sale) for gym drinks, supplements, and accessories
 
 import { openModal, closeModal, showToast, confirmDialog, unwrapIpc } from './app.js';
+import { t } from './i18n.js';
 
-const CATEGORIES = {
-  drinks:      'مشروبات',
-  supplements: 'مكملات',
-  accessories: 'إكسسوارات',
-};
+function getCategories() {
+  return {
+    drinks:      t('pos_cat_drinks'),
+    supplements: t('pos_cat_supplements'),
+    accessories: t('pos_cat_accessories'),
+  };
+}
 
 let _products       = [];
 let _cart           = new Map(); // product_id -> { product, qty }
@@ -18,6 +21,13 @@ let _boundEvents    = false;
 export async function initPos() {
   if (!_boundEvents) {
     bindEvents();
+    window.addEventListener('lang-changed', () => {
+      if (!document.getElementById('view-pos')?.classList.contains('hidden')) {
+        renderProducts();
+        renderCart();
+        loadTodaySales();
+      }
+    });
     _boundEvents = true;
   }
   await Promise.all([loadProducts(), loadTodaySales()]);
@@ -30,7 +40,7 @@ async function loadProducts() {
     syncCartWithStock();
     renderCart();
   } catch {
-    showToast('error', 'خطأ', 'تعذّر تحميل قائمة المنتجات');
+    showToast('error', t('toast_error'), t('toast_error'));
   }
 }
 
@@ -49,7 +59,7 @@ async function loadTodaySales() {
             <strong class="mono">${Number(r.total_price).toLocaleString('en-US')} DZD</strong>
           </div>
         `).join('')
-      : `<div class="pos-empty-sales">لا توجد مبيعات مسجلة اليوم</div>`;
+      : `<div class="pos-empty-sales">${t('pos_empty_sales')}</div>`;
   } catch {}
 }
 
@@ -71,14 +81,15 @@ function renderProducts() {
     return;
   }
 
+  const CATEGORIES = getCategories();
   grid.innerHTML = filtered.map((p) => {
     const outOfStock = p.stock_qty <= 0;
     const lowStock   = p.stock_qty > 0 && p.stock_qty <= 5;
     const stockBadge = outOfStock
-      ? `<span class="badge badge-expired">نفذ المخزون</span>`
+      ? `<span class="badge badge-expired">${t('pos_out_of_stock')}</span>`
       : lowStock
-        ? `<span class="badge badge-warning">متبقي: ${p.stock_qty}</span>`
-        : `<span class="badge badge-active">متوفر: ${p.stock_qty}</span>`;
+        ? `<span class="badge badge-warning">${t('pos_low_stock', { n: p.stock_qty })}</span>`
+        : `<span class="badge badge-active">${t('pos_in_stock', { n: p.stock_qty })}</span>`;
 
     return `
       <div class="glass-card pos-product-card ${outOfStock ? 'out-of-stock' : ''}" data-id="${p.id}">
@@ -103,14 +114,14 @@ function renderProducts() {
 function addToCart(productId) {
   const prod = _products.find((p) => p.id === productId);
   if (!prod || prod.stock_qty <= 0) {
-    showToast('error', 'غير متوفر', 'نفذت الكمية من المخزون');
+    showToast('error', t('pos_out_of_stock'), t('msg_stock_out'));
     return;
   }
 
   const existing = _cart.get(productId);
   const nextQty  = existing ? existing.qty + 1 : 1;
   if (nextQty > prod.stock_qty) {
-    showToast('error', 'حد المخزون', `الكمية المتوفرة من ${prod.name} هي ${prod.stock_qty} فقط`);
+    showToast('error', t('toast_warning'), t('msg_stock_limit', { name: prod.name, n: prod.stock_qty }));
     return;
   }
 
@@ -127,7 +138,7 @@ function updateCartQty(productId, delta) {
   } else if (nextQty <= entry.product.stock_qty) {
     entry.qty = nextQty;
   } else {
-    showToast('error', 'حد المخزون', `المتوفر فقط ${entry.product.stock_qty}`);
+    showToast('error', t('toast_warning'), t('msg_stock_limit', { name: entry.product.name, n: entry.product.stock_qty }));
   }
   renderCart();
 }
@@ -151,7 +162,7 @@ function renderCart() {
   if (!listEl || !totalEl) return;
 
   if (_cart.size === 0) {
-    listEl.innerHTML = `<div class="pos-cart-empty">اضغط على أي منتج لإضافته إلى السلة</div>`;
+    listEl.innerHTML = `<div class="pos-cart-empty">${t('pos_cart_empty')}</div>`;
     totalEl.textContent = '0 DZD';
     if (checkoutEl) checkoutEl.disabled = true;
     return;
@@ -207,14 +218,14 @@ function bindEvents() {
     }
     if (delBtn) {
       e.stopPropagation();
-      const ok = await confirmDialog(`هل تريد حذف المنتج "${delBtn.dataset.name}"؟`);
+      const ok = await confirmDialog(t('confirm_delete_prod', { name: delBtn.dataset.name }));
       if (!ok) return;
       try {
         await window.gymAPI.deletePosProduct(Number(delBtn.dataset.id));
-        showToast('success', 'تم الحذف', 'تم حذف المنتج بنجاح');
+        showToast('success', t('toast_deleted'), t('msg_prod_deleted'));
         await loadProducts();
       } catch {
-        showToast('error', 'خطأ', 'تعذّر حذف المنتج');
+        showToast('error', t('toast_error'), t('toast_error'));
       }
       return;
     }
@@ -251,13 +262,13 @@ function bindEvents() {
       const res = await window.gymAPI.checkoutPosCart(items);
       if (res?.success) {
         _cart.clear();
-        showToast('success', 'تم البيع ✓', `تم تسجيل عملية بيع بقيمة ${Number(res.total).toLocaleString('en-US')} DZD`);
+        showToast('success', t('msg_sale_title'), t('msg_sale_done', { val: Number(res.total).toLocaleString('en-US') }));
         await Promise.all([loadProducts(), loadTodaySales()]);
       } else {
-        showToast('error', 'فشل البيع', res?.error || 'تعذّر إتمام عملية البيع');
+        showToast('error', t('msg_sale_fail'), res?.error || t('msg_sale_fail'));
       }
     } catch {
-      showToast('error', 'فشل البيع', 'حدث خطأ أثناء إتمام عملية البيع');
+      showToast('error', t('msg_sale_fail'), t('msg_sale_fail'));
     } finally {
       btn.disabled = _cart.size === 0;
     }
@@ -271,34 +282,34 @@ function openProductModal(product = null) {
     <form id="product-form" class="modal-form" autocomplete="off">
       <div class="form-grid-2">
         <div class="form-group form-col-2">
-          <label class="form-label">اسم المنتج <span class="req">*</span></label>
-          <input class="glass-field" type="text" name="name" value="${escAttr(product?.name)}" required placeholder="مثال: سكوب واي بروتين" />
+          <label class="form-label">${t('lbl_prod_name')} <span class="req">*</span></label>
+          <input class="glass-field" type="text" name="name" value="${escAttr(product?.name)}" required placeholder="${t('ph_prod_name')}" />
         </div>
         <div class="form-group">
-          <label class="form-label">التصنيف</label>
+          <label class="form-label">${t('lbl_category')}</label>
           <select class="glass-field" name="category">
-            ${Object.entries(CATEGORIES).map(([k, v]) => `
+            ${Object.entries(getCategories()).map(([k, v]) => `
               <option value="${k}" ${product?.category === k ? 'selected' : ''}>${v}</option>
             `).join('')}
           </select>
         </div>
         <div class="form-group">
-          <label class="form-label">السعر (DZD) <span class="req">*</span></label>
+          <label class="form-label">${t('lbl_price_dzd')} <span class="req">*</span></label>
           <input class="glass-field" type="number" name="price" min="0" step="10" value="${product?.price ?? ''}" required placeholder="350" />
         </div>
         <div class="form-group form-col-2">
-          <label class="form-label">الكمية في المخزون <span class="req">*</span></label>
+          <label class="form-label">${t('lbl_stock_qty')} <span class="req">*</span></label>
           <input class="glass-field" type="number" name="stock_qty" min="0" step="1" value="${product?.stock_qty ?? 10}" required />
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="glass-btn" id="btn-cancel-product">إلغاء</button>
-        <button type="submit" class="glass-btn glass-btn-primary">${isEdit ? 'حفظ التغييرات' : 'إضافة المنتج'}</button>
+        <button type="button" class="glass-btn" id="btn-cancel-product">${t('btn_cancel')}</button>
+        <button type="submit" class="glass-btn glass-btn-primary">${isEdit ? t('btn_save_changes') : t('btn_add_prod_submit')}</button>
       </div>
     </form>
   `;
 
-  openModal(isEdit ? 'تعديل منتج' : 'إضافة منتج جديد', html);
+  openModal(isEdit ? t('modal_edit_prod') : t('modal_add_prod'), html);
   document.getElementById('btn-cancel-product')?.addEventListener('click', closeModal);
 
   document.getElementById('product-form')?.addEventListener('submit', async (e) => {
@@ -307,17 +318,17 @@ function openProductModal(product = null) {
     try {
       if (isEdit) {
         const res = await window.gymAPI.updatePosProduct({ ...data, id: product.id });
-        if (res?.success === false) { showToast('error', 'خطأ', 'تعذّر تحديث المنتج'); return; }
-        showToast('success', 'تم التحديث', `تم تحديث ${data.name}`);
+        if (res?.success === false) { showToast('error', t('toast_error'), t('toast_error')); return; }
+        showToast('success', t('toast_updated'), t('msg_prod_updated', { name: data.name }));
       } else {
         const res = await window.gymAPI.addPosProduct(data);
-        if (res?.success === false) { showToast('error', 'خطأ', 'تعذّر إضافة المنتج'); return; }
-        showToast('success', 'تمت الإضافة', `تمت إضافة ${data.name}`);
+        if (res?.success === false) { showToast('error', t('toast_error'), t('toast_error')); return; }
+        showToast('success', t('toast_added'), t('msg_prod_added', { name: data.name }));
       }
       closeModal();
       await loadProducts();
     } catch {
-      showToast('error', 'خطأ', 'حدث خطأ أثناء حفظ المنتج');
+      showToast('error', t('toast_error'), t('toast_error'));
     }
   });
 }

@@ -1,6 +1,13 @@
 const fs = require('fs');
 const { BrowserWindow, dialog, shell } = require('electron');
 
+const GOAL_EN = {
+  muscle_gain:     'Muscle Gain',
+  weight_loss:     'Weight Loss',
+  endurance:       'Endurance',
+  general_fitness: 'General Fitness',
+};
+
 const GOAL_AR = {
   muscle_gain:     'بناء العضلات',
   weight_loss:     'خسارة الوزن',
@@ -17,19 +24,25 @@ function esc(v) {
 /**
  * Builds a clean, printable A4 light-mode Arabic RTL HTML document for the AI plan.
  */
-function buildPlanHtml({ member, plan, summary }) {
+function buildPlanHtml({ member, plan, summary, lang = 'ar', gymBrand = {} }) {
+  const isEn = lang === 'en';
+  const gymName = gymBrand?.gym_name || 'Smart Gym';
+  const gymLogo = gymBrand?.gym_logo || '';
+  const gymMeta = [gymBrand?.gym_phone, gymBrand?.gym_address].filter(Boolean).join(' • ');
   const macros = plan.macros || { protein_g: 0, carbs_g: 0, fats_g: 0 };
   const workoutDays = Array.isArray(plan.workout_plan) ? plan.workout_plan : [];
   const dietMeals   = Array.isArray(plan.diet_plan) ? plan.diet_plan : [];
   const notes       = Array.isArray(plan.coach_notes) ? plan.coach_notes : [];
-  const dateStr     = new Date().toLocaleDateString('ar-DZ-u-nu-latn', {
+  const dateStr     = new Date().toLocaleDateString(isEn ? 'en-US' : 'ar-DZ-u-nu-latn', {
     year: 'numeric', month: 'long', day: 'numeric',
   });
 
-  const goalLabel = GOAL_AR[member?.goal] || member?.goal || 'لياقة عامة';
+  const goalLabel = isEn
+    ? (GOAL_EN[member?.goal] || member?.goal || 'General Fitness')
+    : (GOAL_AR[member?.goal] || member?.goal || 'لياقة عامة');
 
   return `<!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="${isEn ? 'en' : 'ar'}" dir="${isEn ? 'ltr' : 'rtl'}">
 <head>
   <meta charset="UTF-8" />
   <style>
@@ -74,7 +87,7 @@ function buildPlanHtml({ member, plan, summary }) {
     }
     .brand h1 { font-size: 18px; color: #0f172a; }
     .brand p  { font-size: 11px; color: #475569; }
-    .meta-date { text-align: left; font-size: 11px; color: #475569; }
+    .meta-date { text-align: ${isEn ? 'right' : 'left'}; font-size: 11px; color: #475569; }
 
     /* Trainee & Macros Card */
     .info-grid {
@@ -130,8 +143,8 @@ function buildPlanHtml({ member, plan, summary }) {
       font-weight: 700;
       color: #0f172a;
       margin: 14px 0 8px;
-      padding-right: 8px;
-      border-right: 4px solid #0284c7;
+      padding-${isEn ? 'left' : 'right'}: 8px;
+      border-${isEn ? 'left' : 'right'}: 4px solid #0284c7;
       break-after: avoid;
       page-break-after: avoid;
     }
@@ -175,7 +188,7 @@ function buildPlanHtml({ member, plan, summary }) {
     }
     th, td {
       padding: 6px 10px;
-      text-align: right;
+      text-align: ${isEn ? 'left' : 'right'};
       border-bottom: 1px solid #e2e8f0;
     }
     th {
@@ -205,7 +218,7 @@ function buildPlanHtml({ member, plan, summary }) {
       page-break-inside: avoid;
     }
     .notes-box ul {
-      padding-right: 18px;
+      padding-${isEn ? 'left' : 'right'}: 18px;
       font-size: 11.5px;
       color: #334155;
     }
@@ -224,40 +237,40 @@ function buildPlanHtml({ member, plan, summary }) {
 <body>
   <header class="header">
     <div class="brand">
-      <div class="logo-box">SG</div>
+      ${gymLogo ? `<img src="${esc(gymLogo)}" alt="${esc(gymName)}" style="width:44px;height:44px;border-radius:10px;object-fit:cover;" />` : `<div class="logo-box">SG</div>`}
       <div>
-        <h1>Smart Gym — برنامج التدريب والتغذية</h1>
-        <p>${esc(summary || 'خطة مخصصة بالذكاء الاصطناعي')}</p>
+        <h1>${esc(gymName)} — ${isEn ? 'Training & Nutrition Plan' : 'برنامج التدريب والتغذية'}</h1>
+        <p>${esc(summary || (isEn ? 'AI Personalized Plan' : 'خطة مخصصة بالذكاء الاصطناعي'))}${gymMeta ? ` • ${esc(gymMeta)}` : ''}</p>
       </div>
     </div>
     <div class="meta-date">
-      <div>تاريخ الإصدار</div>
+      <div>${isEn ? 'Issue Date' : 'تاريخ الإصدار'}</div>
       <strong>${esc(dateStr)}</strong>
     </div>
   </header>
 
   <section class="info-grid">
     <div class="box">
-      <div class="box-title">بيانات المتدرب</div>
+      <div class="box-title">${isEn ? 'Member Profile' : 'بيانات المتدرب'}</div>
       <div class="kv-list">
-        <div><span>الاسم:</span> <strong>${esc(member?.full_name || 'متدرب')}</strong></div>
-        <div><span>الهدف:</span> <strong>${esc(goalLabel)}</strong></div>
-        <div><span>الوزن:</span> <strong>${member?.weight_kg ? `${esc(member.weight_kg)} كغ` : '—'}</strong></div>
-        <div><span>الطول:</span> <strong>${member?.height_cm ? `${esc(member.height_cm)} سم` : '—'}</strong></div>
+        <div><span>${isEn ? 'Name:' : 'الاسم:'}</span> <strong>${esc(member?.full_name || (isEn ? 'Member' : 'متدرب'))}</strong></div>
+        <div><span>${isEn ? 'Goal:' : 'الهدف:'}</span> <strong>${esc(goalLabel)}</strong></div>
+        <div><span>${isEn ? 'Weight:' : 'الوزن:'}</span> <strong>${member?.weight_kg ? `${esc(member.weight_kg)} ${isEn ? 'kg' : 'كغ'}` : '—'}</strong></div>
+        <div><span>${isEn ? 'Height:' : 'الطول:'}</span> <strong>${member?.height_cm ? `${esc(member.height_cm)} ${isEn ? 'cm' : 'سم'}` : '—'}</strong></div>
       </div>
     </div>
     <div class="box">
-      <div class="box-title">الأهداف الغذائية اليومية</div>
+      <div class="box-title">${isEn ? 'Daily Nutrition Targets' : 'الأهداف الغذائية اليومية'}</div>
       <div class="macros-row">
-        <div class="macro-item"><span>السعرات</span><strong>${Number(plan.calories_target || 0).toLocaleString('en-US')}</strong></div>
-        <div class="macro-item"><span>بروتين</span><strong>${macros.protein_g}g</strong></div>
-        <div class="macro-item"><span>كارب</span><strong>${macros.carbs_g}g</strong></div>
-        <div class="macro-item"><span>دهون</span><strong>${macros.fats_g}g</strong></div>
+        <div class="macro-item"><span>${isEn ? 'Calories' : 'السعرات'}</span><strong>${Number(plan.calories_target || 0).toLocaleString('en-US')}</strong></div>
+        <div class="macro-item"><span>${isEn ? 'Protein' : 'بروتين'}</span><strong>${macros.protein_g}g</strong></div>
+        <div class="macro-item"><span>${isEn ? 'Carbs' : 'كارب'}</span><strong>${macros.carbs_g}g</strong></div>
+        <div class="macro-item"><span>${isEn ? 'Fats' : 'دهون'}</span><strong>${macros.fats_g}g</strong></div>
       </div>
     </div>
   </section>
 
-  <h2 class="section-title">برنامج التمرين الأسبوعي</h2>
+  <h2 class="section-title">${isEn ? 'Weekly Workout Program' : 'برنامج التمرين الأسبوعي'}</h2>
   ${workoutDays.map((day) => `
     <div class="day-card">
       <div class="day-head">
@@ -267,10 +280,10 @@ function buildPlanHtml({ member, plan, summary }) {
       <table>
         <thead>
           <tr>
-            <th>التمرين</th>
-            <th style="width:80px">المجموعات</th>
-            <th style="width:90px">التكرارات</th>
-            <th style="width:80px">الراحة</th>
+            <th>${isEn ? 'Exercise' : 'التمرين'}</th>
+            <th style="width:80px">${isEn ? 'Sets' : 'المجموعات'}</th>
+            <th style="width:90px">${isEn ? 'Reps' : 'التكرارات'}</th>
+            <th style="width:80px">${isEn ? 'Rest' : 'الراحة'}</th>
           </tr>
         </thead>
         <tbody>
@@ -279,7 +292,7 @@ function buildPlanHtml({ member, plan, summary }) {
               <td><strong>${esc(ex.name)}</strong></td>
               <td>${esc(ex.sets)}</td>
               <td>${esc(ex.reps)}</td>
-              <td>${esc(ex.rest_seconds)} ثانية</td>
+              <td>${esc(ex.rest_seconds)} ${isEn ? 'sec' : 'ثانية'}</td>
             </tr>
           `).join('')}
         </tbody>
@@ -287,14 +300,14 @@ function buildPlanHtml({ member, plan, summary }) {
     </div>
   `).join('')}
 
-  <h2 class="section-title">النظام الغذائي اليومي</h2>
+  <h2 class="section-title">${isEn ? 'Daily Meal Plan' : 'النظام الغذائي اليومي'}</h2>
   <div class="diet-card">
     <table>
       <thead>
         <tr>
-          <th style="width:130px">الوجبة</th>
-          <th>الأطعمة المقترحة</th>
-          <th style="width:95px">السعرات</th>
+          <th style="width:130px">${isEn ? 'Meal' : 'الوجبة'}</th>
+          <th>${isEn ? 'Suggested Foods' : 'الأطعمة المقترحة'}</th>
+          <th style="width:95px">${isEn ? 'Calories' : 'السعرات'}</th>
         </tr>
       </thead>
       <tbody>
@@ -310,7 +323,7 @@ function buildPlanHtml({ member, plan, summary }) {
   </div>
 
   ${notes.length ? `
-    <h2 class="section-title">نصائح وإرشادات المدرب</h2>
+    <h2 class="section-title">${isEn ? 'Coach Notes & Guidelines' : 'نصائح وإرشادات المدرب'}</h2>
     <div class="notes-box">
       <ul>
         ${notes.map((n) => `<li>${esc(n)}</li>`).join('')}
@@ -319,7 +332,7 @@ function buildPlanHtml({ member, plan, summary }) {
   ` : ''}
 
   <footer class="footer">
-    Smart Gym Management System • تم التوليد بواسطة نظام الإدارة الذكي
+    ${isEn ? 'Smart Gym Management System • Generated by Smart AI Coach' : 'Smart Gym Management System • تم التوليد بواسطة نظام الإدارة الذكي'}
   </footer>
 </body>
 </html>`;

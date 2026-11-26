@@ -3,15 +3,19 @@
 import { openModal, closeModal, showToast, confirmDialog, renderAvatarHtml, unwrapIpc } from './app.js';
 import { processCheckin } from './attendance.js';
 import { isAdmin } from './auth.js';
+import { t, getLang } from './i18n.js';
 
-const GOALS = {
-  weight_loss:     'خسارة الوزن',
-  muscle_gain:     'بناء العضلات',
-  endurance:       'تحمّل ولياقة',
-  general_fitness: 'لياقة عامة',
-};
-
-const GENDERS = { male: 'ذكر', female: 'أنثى' };
+function getGoalsMap() {
+  return {
+    weight_loss:     t('goal_weight_loss'),
+    muscle_gain:     t('goal_muscle_gain'),
+    endurance:       t('goal_endurance'),
+    general_fitness: t('goal_general_fitness'),
+  };
+}
+function getGendersMap() {
+  return { male: t('gender_male'), female: t('gender_female') };
+}
 
 let _searchTimer = null;
 let _toolbarBound = false;
@@ -22,6 +26,11 @@ let _activeStream = null;
 export async function initMembers() {
   if (!_toolbarBound) {
     bindToolbar();
+    window.addEventListener('lang-changed', () => {
+      if (!document.getElementById('view-members')?.classList.contains('hidden')) {
+        loadMembers(document.getElementById('members-search-input')?.value || '');
+      }
+    });
     _toolbarBound = true;
   }
   if (!_rowsBound) {
@@ -40,7 +49,7 @@ async function loadMembers(query = '') {
       : await window.gymAPI.getMembers();
     renderMembers(unwrapIpc(res, []));
   } catch (e) {
-    showToast('error', 'خطأ', 'تعذّر تحميل بيانات الأعضاء');
+    showToast('error', t('toast_error'), t('toast_error'));
   } finally {
     setLoading(false);
   }
@@ -58,6 +67,8 @@ function renderMembers(members) {
   }
   empty.classList.add('hidden');
 
+  const GOALS = getGoalsMap();
+  const GENDERS = getGendersMap();
   members.forEach((m) => {
     const statusInfo = subStatusBadge(m.subscription_status, m.days_remaining);
     const tr = document.createElement('tr');
@@ -78,14 +89,14 @@ function renderMembers(members) {
       <td>${statusInfo}</td>
       <td>
         <div class="row-actions">
-          <button class="glass-btn glass-btn-xs btn-manual-checkin-row" data-barcode="${esc(m.barcode)}" title="تسجيل حضور يدوي">
-            حضور يدوي
+          <button class="glass-btn glass-btn-xs btn-manual-checkin-row" data-barcode="${esc(m.barcode)}" title="${t('btn_manual_checkin_row')}">
+            ${t('btn_manual_checkin_row')}
           </button>
-          <button class="glass-btn glass-btn-xs glass-btn-primary btn-member-details" data-id="${m.id}" title="التطور والقياسات">
-            التطور
+          <button class="glass-btn glass-btn-xs glass-btn-primary btn-member-details" data-id="${m.id}" title="${t('btn_progress')}">
+            ${t('btn_progress')}
           </button>
-          <button class="glass-btn glass-btn-xs btn-add-sub" data-id="${m.id}" data-name="${esc(m.full_name)}" title="إضافة اشتراك">
-            اشتراك
+          <button class="glass-btn glass-btn-xs btn-add-sub" data-id="${m.id}" data-name="${esc(m.full_name)}" title="${t('btn_sub')}">
+            ${t('btn_sub')}
           </button>
           <button class="glass-btn glass-btn-xs btn-edit-member" data-id="${m.id}" title="تعديل">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
@@ -150,18 +161,18 @@ function bindRowActions() {
     }
 
     if (deleteBtn) {
-      if (!isAdmin()) { showToast('error', 'غير مصرح', 'حذف الأعضاء متاح للمدير العام فقط'); return; }
+      if (!isAdmin()) { showToast('error', t('msg_admin_only_title'), t('msg_admin_only_del')); return; }
       const { id, name } = deleteBtn.dataset;
-      const confirmed = await confirmDialog(`هل تريد حذف العضو "${name}" وجميع بياناته؟`);
+      const confirmed = await confirmDialog(t('confirm_delete_member', { name }));
       if (!confirmed) return;
       try {
         const res = await window.gymAPI.deleteMember(Number(id));
         if (res?.changes > 0) {
-          showToast('success', 'تم الحذف', `تم حذف العضو ${name} بنجاح`);
+          showToast('success', t('toast_deleted'), t('msg_member_deleted', { name }));
           await loadMembers(document.getElementById('members-search-input')?.value || '');
         }
       } catch {
-        showToast('error', 'خطأ', 'تعذّر حذف العضو');
+        showToast('error', t('toast_error'), t('toast_error'));
       }
     }
 
@@ -203,7 +214,7 @@ function cropSourceTo300Jpeg(source, srcWidth, srcHeight) {
 // ─── Add / Edit Modal ────────────────────────────────────────────────────────
 export function openMemberModal(member = null) {
   const isEdit = !!member;
-  const title  = isEdit ? 'تعديل بيانات العضو' : 'إضافة عضو جديد';
+  const title  = isEdit ? t('modal_edit_member') : t('modal_add_member');
 
   let pendingPhotoDataUrl = null;
   let currentPhotoPath    = member?.photo_path || null;
@@ -212,21 +223,21 @@ export function openMemberModal(member = null) {
     <form id="member-form" class="modal-form" autocomplete="off" novalidate>
       <div class="photo-picker-card">
         <div class="photo-preview-wrap" id="member-photo-preview">
-          ${renderAvatarHtml(member?.full_name || 'عضو', currentPhotoPath, 'avatar-cyan', 'avatar-lg')}
+          ${renderAvatarHtml(member?.full_name || 'M', currentPhotoPath, 'avatar-cyan', 'avatar-lg')}
         </div>
         <div class="photo-picker-actions">
-          <div class="photo-picker-title">صورة العضو</div>
+          <div class="photo-picker-title">${t('member_photo')}</div>
           <div class="photo-picker-btns">
             <button type="button" class="glass-btn glass-btn-xs glass-btn-primary" id="btn-open-webcam">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-              التقاط بالكاميرا
+              ${t('btn_open_webcam')}
             </button>
             <button type="button" class="glass-btn glass-btn-xs" id="btn-upload-photo">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-              رفع صورة
+              ${t('btn_upload_photo')}
             </button>
             <button type="button" class="glass-btn glass-btn-xs btn-danger ${currentPhotoPath ? '' : 'hidden'}" id="btn-remove-photo">
-              إزالة
+              ${t('btn_remove_photo')}
             </button>
             <input type="file" id="member-photo-file" accept="image/*" class="hidden" />
           </div>
@@ -236,44 +247,44 @@ export function openMemberModal(member = null) {
       <div id="member-webcam-box" class="webcam-box hidden">
         <video id="member-webcam-video" autoplay playsinline muted></video>
         <div class="webcam-controls">
-          <button type="button" class="glass-btn glass-btn-primary" id="btn-capture-frame">📸 التقاط الصورة</button>
-          <button type="button" class="glass-btn" id="btn-cancel-webcam">إلغاء الكاميرا</button>
+          <button type="button" class="glass-btn glass-btn-primary" id="btn-capture-frame">${t('btn_capture_frame')}</button>
+          <button type="button" class="glass-btn" id="btn-cancel-webcam">${t('btn_cancel_webcam')}</button>
         </div>
       </div>
 
       <div class="form-grid-2">
         <div class="form-group form-col-2">
-          <label class="form-label">الاسم الكامل <span class="req">*</span></label>
-          <input class="glass-field" type="text" name="full_name" value="${esc(member?.full_name)}" required placeholder="أحمد محمد الزهراني" />
+          <label class="form-label">${t('lbl_fullname_req')} <span class="req">*</span></label>
+          <input class="glass-field" type="text" name="full_name" value="${esc(member?.full_name)}" required placeholder="Ahmed..." />
         </div>
         <div class="form-group">
-          <label class="form-label">رقم الجوال</label>
+          <label class="form-label">${t('lbl_phone')}</label>
           <input class="glass-field" type="tel" name="phone" value="${esc(member?.phone)}" placeholder="05xxxxxxxx" />
         </div>
         <div class="form-group">
-          <label class="form-label">الباركود / NFC Card UID</label>
-          <input class="glass-field mono" type="text" name="barcode" id="member-barcode-input" value="${esc(member?.barcode)}" placeholder="مرّر بطاقة NFC أو اتركه تلقائياً" />
+          <label class="form-label">${t('lbl_barcode_nfc')}</label>
+          <input class="glass-field mono" type="text" name="barcode" id="member-barcode-input" value="${esc(member?.barcode)}" placeholder="${t('ph_barcode_nfc')}" />
         </div>
         <div class="form-group">
-          <label class="form-label">الجنس</label>
+          <label class="form-label">${t('lbl_gender')}</label>
           <select class="glass-field" name="gender">
-            <option value="">— اختر —</option>
-            <option value="male"   ${member?.gender === 'male'   ? 'selected' : ''}>ذكر</option>
-            <option value="female" ${member?.gender === 'female' ? 'selected' : ''}>أنثى</option>
+            <option value="">${t('opt_choose')}</option>
+            <option value="male"   ${member?.gender === 'male'   ? 'selected' : ''}>${t('gender_male')}</option>
+            <option value="female" ${member?.gender === 'female' ? 'selected' : ''}>${t('gender_female')}</option>
           </select>
         </div>
         <div class="form-group">
-          <label class="form-label">الوزن (كغ)</label>
+          <label class="form-label">${t('lbl_weight_kg')}</label>
           <input class="glass-field" type="number" name="weight_kg" step="0.1" min="30" max="300" value="${member?.weight_kg || ''}" placeholder="75" />
         </div>
         <div class="form-group">
-          <label class="form-label">الطول (سم)</label>
+          <label class="form-label">${t('lbl_height_cm')}</label>
           <input class="glass-field" type="number" name="height_cm" step="1" min="100" max="250" value="${member?.height_cm || ''}" placeholder="175" />
         </div>
         <div class="form-group form-col-2">
-          <label class="form-label">الهدف التدريبي</label>
+          <label class="form-label">${t('lbl_goal')}</label>
           <div class="goal-pills">
-            ${Object.entries(GOALS).map(([val, label]) => `
+            ${Object.entries(getGoalsMap()).map(([val, label]) => `
               <label class="pill-label">
                 <input type="radio" name="goal" value="${val}" ${member?.goal === val ? 'checked' : ''}/>
                 <span>${label}</span>
@@ -283,9 +294,9 @@ export function openMemberModal(member = null) {
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="glass-btn" id="btn-cancel-modal">إلغاء</button>
+        <button type="button" class="glass-btn" id="btn-cancel-modal">${t('btn_cancel')}</button>
         <button type="submit" class="glass-btn glass-btn-primary">
-          ${isEdit ? 'حفظ التغييرات' : 'إضافة العضو'}
+          ${isEdit ? t('btn_save_changes') : t('btn_submit_add_member')}
         </button>
       </div>
     </form>
@@ -343,7 +354,7 @@ export function openMemberModal(member = null) {
       videoEl.srcObject = _activeStream;
       webcamBox.classList.remove('hidden');
     } catch (err) {
-      showToast('error', 'تعذّر فتح الكاميرا', 'تأكد من توصيل الكاميرا ومنح الإذن للتطبيق');
+      showToast('error', t('msg_camera_err_title'), t('msg_camera_err'));
     }
   });
 
@@ -389,7 +400,7 @@ export function openMemberModal(member = null) {
     const data = Object.fromEntries(fd.entries());
 
     if (!data.full_name?.trim()) {
-      showToast('error', 'تنبيه', 'يرجى إدخال الاسم الكامل للعضو');
+      showToast('error', t('toast_warning'), t('msg_enter_fullname'));
       return;
     }
 
@@ -411,35 +422,35 @@ export function openMemberModal(member = null) {
         : await window.gymAPI.addMember(payload);
 
       if (result?.error === 'barcode_exists') {
-        showToast('error', 'خطأ', 'الباركود مستخدم بالفعل، اختر باركود آخر');
+        showToast('error', t('toast_error'), t('msg_barcode_exists'));
         return;
       }
       if (result?.success === false) {
-        showToast('error', 'خطأ', 'تعذّر حفظ بيانات العضو');
+        showToast('error', t('toast_error'), t('toast_error'));
         return;
       }
 
       closeModal();
       showToast(
         'success',
-        isEdit ? 'تم التعديل' : 'تمت الإضافة',
-        isEdit ? `تم تحديث بيانات ${data.full_name}` : `تمت إضافة ${data.full_name} (باركود: ${result.barcode})`
+        isEdit ? t('toast_updated') : t('toast_added'),
+        isEdit ? t('msg_member_updated', { name: data.full_name }) : t('msg_member_added', { name: data.full_name, barcode: result.barcode })
       );
       await loadMembers(document.getElementById('members-search-input')?.value || '');
     } catch (err) {
       console.error('Failed to save member:', err);
-      showToast('error', 'خطأ', 'تعذّر حفظ بيانات العضو');
+      showToast('error', t('toast_error'), t('toast_error'));
     }
   });
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 function subStatusBadge(status, days) {
-  if (status === 'frozen')   return `<span class="badge badge-frozen">مجمّد ❄️</span>`;
-  if (status === 'active')   return `<span class="badge badge-active">نشط · ${days} يوم</span>`;
-  if (status === 'expiring') return `<span class="badge badge-warning">ينتهي · ${days} يوم</span>`;
-  if (status === 'expired')  return `<span class="badge badge-expired">منتهي</span>`;
-  return `<span class="badge badge-none">بدون اشتراك</span>`;
+  if (status === 'frozen')   return `<span class="badge badge-frozen">${t('status_frozen')}</span>`;
+  if (status === 'active')   return `<span class="badge badge-active">${t('status_active_days', { days })}</span>`;
+  if (status === 'expiring') return `<span class="badge badge-warning">${t('status_expiring_days', { days })}</span>`;
+  if (status === 'expired')  return `<span class="badge badge-expired">${t('status_expired')}</span>`;
+  return `<span class="badge badge-none">${t('status_none')}</span>`;
 }
 
 const AVATAR_COLORS = ['cyan', 'blue', 'violet', 'emerald'];
@@ -465,7 +476,7 @@ export async function openMemberDetailsModal(member) {
   try {
     logs = unwrapIpc(await window.gymAPI.getMemberProgress(member.id), []);
   } catch {
-    showToast('error', 'خطأ', 'تعذّر تحميل سجل القياسات');
+    showToast('error', t('toast_error'), t('toast_error'));
     return;
   }
 
@@ -479,11 +490,11 @@ export async function openMemberDetailsModal(member) {
           <div>
             <h4>${escHtml(member.full_name)}</h4>
             <div class="text-muted" style="font-size:0.8rem">
-              ${GOALS[member.goal] || 'لياقة عامة'} · الوزن الحالي: <strong>${member.weight_kg || '—'}</strong> كغ
+              ${getGoalsMap()[member.goal] || t('goal_general_fitness')} · ${t('ai_weight')}: <strong>${member.weight_kg || '—'}</strong>
             </div>
             <div style="margin-top:6px;">
               ${subStatusBadge(member.subscription_status, member.days_remaining)}
-              ${Number(member.sub_amount_due || 0) > 0 ? `<span class="badge badge-debt">دين: ${Number(member.sub_amount_due).toLocaleString('en-US')} DZD</span>` : ''}
+              ${Number(member.sub_amount_due || 0) > 0 ? `<span class="badge badge-debt">${t('lbl_debt')} ${Number(member.sub_amount_due).toLocaleString('en-US')} DZD</span>` : ''}
             </div>
           </div>
         </div>
@@ -492,7 +503,7 @@ export async function openMemberDetailsModal(member) {
       <!-- Weight Progression Chart + AI Adjust -->
       <div class="progress-section">
         <div class="panel-header" style="margin-bottom:8px;">
-          <h4 class="panel-title">تطور الوزن والقياسات</h4>
+          <h4 class="panel-title">${t('progress_title')}</h4>
           <button type="button" class="glass-btn glass-btn-xs glass-btn-ai" id="btn-ai-adjust-plan">
             ✨ AI Adjust Plan
           </button>
@@ -500,15 +511,15 @@ export async function openMemberDetailsModal(member) {
 
         <div class="progress-chart-wrap">
           <canvas id="member-progress-chart"></canvas>
-          <div id="progress-chart-empty" class="chart-empty ${logs.length ? 'hidden' : ''}">سجّل أول قياس وزن لعرض منحنى التطور</div>
+          <div id="progress-chart-empty" class="chart-empty ${logs.length ? 'hidden' : ''}">${t('progress_empty')}</div>
         </div>
 
         <form id="progress-add-form" class="progress-add-form">
           <input class="glass-field" type="date" name="log_date" value="${today}" required />
-          <input class="glass-field" type="number" step="0.1" min="25" max="300" name="weight_kg" placeholder="الوزن (كغ)" required />
-          <input class="glass-field" type="number" step="0.1" min="3" max="60" name="body_fat_pct" placeholder="الدهون %" />
-          <input class="glass-field" type="text" name="notes" placeholder="ملاحظة..." />
-          <button type="submit" class="glass-btn glass-btn-primary">إضافة قياس</button>
+          <input class="glass-field" type="number" step="0.1" min="25" max="300" name="weight_kg" placeholder="${t('lbl_weight_kg')}" required />
+          <input class="glass-field" type="number" step="0.1" min="3" max="60" name="body_fat_pct" placeholder="${t('ph_body_fat')}" />
+          <input class="glass-field" type="text" name="notes" placeholder="${t('ph_note')}" />
+          <button type="submit" class="glass-btn glass-btn-primary">${t('btn_add_log')}</button>
         </form>
 
         <div id="progress-logs-list" class="progress-log-list"></div>
@@ -516,7 +527,7 @@ export async function openMemberDetailsModal(member) {
     </div>
   `;
 
-  openModal(`ملف العضو — ${member.full_name}`, html);
+  openModal(t('member_details_title', { name: member.full_name }), html);
 
   const onDetailsClosed = () => {
     if (_progressChart) {
@@ -600,7 +611,7 @@ export async function openMemberDetailsModal(member) {
     try {
       const addRes = await window.gymAPI.addMemberProgress({ ...data, member_id: member.id });
       if (addRes?.success === false) {
-        showToast('error', 'تنبيه', 'يرجى إدخال وزن صحيح');
+        showToast('error', t('toast_warning'), t('msg_enter_valid_weight'));
         return;
       }
       const fresh = unwrapIpc(await window.gymAPI.getMemberProgress(member.id), []);
@@ -608,10 +619,10 @@ export async function openMemberDetailsModal(member) {
       e.target.weight_kg.value = '';
       e.target.body_fat_pct.value = '';
       e.target.notes.value = '';
-      showToast('success', 'تم التسجيل', 'تم تسجيل القياس الجديد بنجاح');
+      showToast('success', t('toast_saved'), t('msg_log_added'));
       await loadMembers(document.getElementById('members-search-input')?.value || '');
     } catch {
-      showToast('error', 'خطأ', 'تعذّر تسجيل القياس');
+      showToast('error', t('toast_error'), t('toast_error'));
     }
   });
 
@@ -623,26 +634,24 @@ export async function openMemberDetailsModal(member) {
       const fresh = unwrapIpc(await window.gymAPI.getMemberProgress(member.id), []);
       renderLogsAndChart(fresh);
     } catch {
-      showToast('error', 'خطأ', 'تعذّر حذف القياس');
+      showToast('error', t('toast_error'), t('toast_error'));
     }
   });
 
   document.getElementById('btn-ai-adjust-plan')?.addEventListener('click', async (e) => {
     if (!navigator.onLine) {
-      showToast('error', 'وضع عدم الاتصال', 'يتطلب تعديل الخطة اتصالاً بالإنترنت');
+      showToast('error', t('err_offline'), t('msg_offline_ai'));
       return;
     }
     const btn = e.currentTarget;
     btn.disabled = true;
-    btn.textContent = 'جاري التحليل والتعديل...';
+    btn.textContent = t('msg_analyzing_adjust');
     try {
-      const res = await window.gymAPI.adjustAiPlan(member.id);
+      const res = await window.gymAPI.adjustAiPlan(member.id, getLang());
       if (res?.success) {
-        showToast('success', 'تم تحديث الخطة ✨', `تم تعديل السعرات (${res.plan.calories_target} kcal) وحفظ الخطة في سجل العضو`);
-      } else if (res?.error === 'GEMINI_API_KEY_MISSING') {
-        showToast('error', 'مفتاح API مفقود', 'أضف مفتاح Gemini API من إعدادات المدرب الذكي');
+        showToast('success', t('toast_updated'), t('msg_ai_adjusted', { cal: res.plan.calories_target }));
       } else {
-        showToast('error', 'فشل التعديل', res?.error || 'تعذّر تعديل الخطة');
+        showToast('error', t('toast_error'), res?.error || t('toast_error'));
       }
     } finally {
       btn.disabled = false;

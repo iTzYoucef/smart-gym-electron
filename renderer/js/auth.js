@@ -2,6 +2,7 @@
 // Role-Based Authentication (Admin & Coach), Login Screen & Team Management
 
 import { openModal, closeModal, showToast, confirmDialog, unwrapIpc } from './app.js';
+import { t } from './i18n.js';
 
 let _currentUser = null;
 let _authBound = false;
@@ -27,7 +28,7 @@ function applyRolePermissions(user) {
   const roleEl = document.getElementById('user-role-badge');
   if (nameEl) nameEl.textContent = user?.full_name || '';
   if (roleEl) {
-    roleEl.textContent = admin ? 'مدير' : 'كوتش';
+    roleEl.textContent = admin ? t('role_admin') : t('role_coach');
     roleEl.className = `badge role-badge ${admin ? 'badge-active' : 'badge-frozen'}`;
   }
 }
@@ -75,7 +76,7 @@ export function initAuth(onAuthenticated) {
 
     if (!username || !password) {
       if (errEl) {
-        errEl.textContent = 'يرجى إدخال اسم المستخدم وكلمة المرور';
+        errEl.textContent = t('login_err_empty');
         errEl.classList.remove('hidden');
       }
       return;
@@ -87,8 +88,8 @@ export function initAuth(onAuthenticated) {
       if (!res?.success) {
         if (errEl) {
           errEl.textContent = res?.error === 'ACCOUNT_DISABLED'
-            ? 'تم تعطيل هذا الحساب. يرجى مراجعة المدير العام.'
-            : 'اسم المستخدم أو كلمة المرور غير صحيحة';
+            ? t('login_err_disabled')
+            : t('login_err_invalid');
           errEl.classList.remove('hidden');
         }
         return;
@@ -102,7 +103,7 @@ export function initAuth(onAuthenticated) {
       }
     } catch {
       if (errEl) {
-        errEl.textContent = 'حدث خطأ أثناء تسجيل الدخول';
+        errEl.textContent = t('login_err_generic');
         errEl.classList.remove('hidden');
       }
     } finally {
@@ -118,7 +119,21 @@ export function initAuth(onAuthenticated) {
     applyRolePermissions(null);
     // Switch back to dashboard view cleanly before showing login
     document.querySelector('.nav-item[data-view="dashboard"]')?.click();
-    showLoginOverlay();
+    window.addEventListener('lang-changed', () => {
+    if (_currentUser) applyRolePermissions(_currentUser);
+    if (!document.getElementById('view-team')?.classList.contains('hidden') && isAdmin()) {
+      loadUsers();
+    }
+  });
+
+  showLoginOverlay();
+  });
+
+  window.addEventListener('lang-changed', () => {
+    if (_currentUser) applyRolePermissions(_currentUser);
+    if (!document.getElementById('view-team')?.classList.contains('hidden') && isAdmin()) {
+      loadUsers();
+    }
   });
 
   showLoginOverlay();
@@ -141,7 +156,7 @@ async function loadUsers() {
     const users = unwrapIpc(await window.gymAPI.getAllUsers(), []);
     renderUsers(users);
   } catch {
-    showToast('error', 'خطأ', 'تعذّر تحميل قائمة الحسابات');
+    showToast('error', t('toast_error'), t('toast_error'));
   }
 }
 
@@ -152,11 +167,11 @@ function renderUsers(users) {
   tbody.innerHTML = users.map((u) => {
     const isRowAdmin = u.role === 'admin';
     const activeBadge = u.is_active === 1
-      ? `<span class="badge badge-active">نشط</span>`
-      : `<span class="badge badge-expired">معطّل</span>`;
+      ? `<span class="badge badge-active">${t('status_active_acc')}</span>`
+      : `<span class="badge badge-expired">${t('status_disabled_acc')}</span>`;
     const roleBadge = isRowAdmin
-      ? `<span class="badge badge-active">مدير عام</span>`
-      : `<span class="badge badge-frozen">كوتش</span>`;
+      ? `<span class="badge badge-active">${t('role_admin_full')}</span>`
+      : `<span class="badge badge-frozen">${t('role_coach')}</span>`;
 
     return `
       <tr>
@@ -166,15 +181,15 @@ function renderUsers(users) {
         <td>${activeBadge}</td>
         <td>
           <div class="row-actions">
-            ${isRowAdmin ? `<span class="text-muted" style="font-size:0.78rem">الحساب الرئيسي</span>` : `
+            ${isRowAdmin ? `<span class="text-muted" style="font-size:0.78rem">${t('team_primary_acc')}</span>` : `
               <button type="button" class="glass-btn glass-btn-xs btn-toggle-coach" data-id="${u.id}">
-                ${u.is_active === 1 ? 'تعطيل' : 'تفعيل'}
+                ${u.is_active === 1 ? t('btn_disable') : t('btn_enable')}
               </button>
               <button type="button" class="glass-btn glass-btn-xs btn-reset-coach-pw" data-id="${u.id}" data-name="${escAttr(u.full_name)}">
-                كلمة المرور
+                ${t('btn_password')}
               </button>
               <button type="button" class="glass-btn glass-btn-xs btn-danger btn-del-coach" data-id="${u.id}" data-name="${escAttr(u.full_name)}">
-                حذف
+                ${t('btn_delete')}
               </button>
             `}
           </div>
@@ -197,11 +212,11 @@ function bindTeamEvents() {
       try {
         const res = await window.gymAPI.toggleCoachActive(Number(toggleBtn.dataset.id));
         if (res?.success) {
-          showToast('success', 'تم التحديث', res.is_active ? 'تم تفعيل حساب الكوتش' : 'تم تعطيل حساب الكوتش');
+          showToast('success', t('toast_updated'), res.is_active ? t('msg_coach_enabled') : t('msg_coach_disabled'));
           await loadUsers();
         }
       } catch {
-        showToast('error', 'خطأ', 'تعذّر تحديث حالة الحساب');
+        showToast('error', t('toast_error'), t('toast_error'));
       }
       return;
     }
@@ -212,16 +227,16 @@ function bindTeamEvents() {
     }
 
     if (delBtn) {
-      const ok = await confirmDialog(`هل تريد حذف حساب الكوتش "${delBtn.dataset.name}"؟`);
+      const ok = await confirmDialog(t('confirm_delete_coach', { name: delBtn.dataset.name }));
       if (!ok) return;
       try {
         const res = await window.gymAPI.deleteCoach(Number(delBtn.dataset.id));
         if (res?.changes > 0) {
-          showToast('success', 'تم الحذف', 'تم حذف حساب الكوتش');
+          showToast('success', t('toast_deleted'), t('msg_coach_deleted'));
           await loadUsers();
         }
       } catch {
-        showToast('error', 'خطأ', 'تعذّر حذف الحساب');
+        showToast('error', t('toast_error'), t('toast_error'));
       }
     }
   });
@@ -231,24 +246,24 @@ function openAddCoachModal() {
   const html = `
     <form id="add-coach-form" class="modal-form" autocomplete="off">
       <div class="form-group">
-        <label class="form-label">الاسم الكامل للكوتش <span class="req">*</span></label>
-        <input class="glass-field" type="text" name="full_name" placeholder="مثال: كريم بن علي" required />
+        <label class="form-label">${t('lbl_coach_name')} <span class="req">*</span></label>
+        <input class="glass-field" type="text" name="full_name" placeholder="Karim..." required />
       </div>
       <div class="form-group">
-        <label class="form-label">اسم المستخدم <span class="req">*</span></label>
+        <label class="form-label">${t('login_username')} <span class="req">*</span></label>
         <input class="glass-field mono" type="text" name="username" placeholder="coach_karim" required />
       </div>
       <div class="form-group">
-        <label class="form-label">كلمة المرور (4 أحرف على الأقل) <span class="req">*</span></label>
+        <label class="form-label">${t('lbl_pw_min4')} <span class="req">*</span></label>
         <input class="glass-field" type="password" name="password" minlength="4" placeholder="••••••" required />
       </div>
       <div class="modal-footer">
-        <button type="button" class="glass-btn" id="btn-cancel-coach">إلغاء</button>
-        <button type="submit" class="glass-btn glass-btn-primary">إنشاء حساب كوتش</button>
+        <button type="button" class="glass-btn" id="btn-cancel-coach">${t('btn_cancel')}</button>
+        <button type="submit" class="glass-btn glass-btn-primary">${t('btn_create_coach')}</button>
       </div>
     </form>
   `;
-  openModal('إضافة حساب كوتش جديد', html);
+  openModal(t('modal_add_coach'), html);
   document.getElementById('btn-cancel-coach')?.addEventListener('click', closeModal);
 
   document.getElementById('add-coach-form')?.addEventListener('submit', async (e) => {
@@ -257,18 +272,18 @@ function openAddCoachModal() {
     try {
       const res = await window.gymAPI.createCoach(data);
       if (res?.error === 'USERNAME_EXISTS') {
-        showToast('error', 'تنبيه', 'اسم المستخدم مستخدم بالفعل');
+        showToast('error', t('toast_warning'), t('msg_username_exists'));
         return;
       }
       if (!res?.success) {
-        showToast('error', 'خطأ', 'تأكد من صحة البيانات (كلمة المرور 4 أحرف على الأقل)');
+        showToast('error', t('toast_error'), t('toast_error'));
         return;
       }
       closeModal();
-      showToast('success', 'تمت الإضافة', `تم إنشاء حساب الكوتش ${data.full_name}`);
+      showToast('success', t('toast_added'), t('msg_coach_added', { name: data.full_name }));
       await loadUsers();
     } catch {
-      showToast('error', 'خطأ', 'تعذّر إنشاء الحساب');
+      showToast('error', t('toast_error'), t('toast_error'));
     }
   });
 }
@@ -276,18 +291,18 @@ function openAddCoachModal() {
 function openResetCoachPasswordModal(id, name) {
   const html = `
     <form id="reset-coach-pw-form" class="modal-form" autocomplete="off">
-      <p class="text-muted" style="margin-bottom:12px;">إعادة تعيين كلمة مرور: <strong>${escHtml(name)}</strong></p>
+      <p class="text-muted" style="margin-bottom:12px;">${t('lbl_reset_pw_for')} <strong>${escHtml(name)}</strong></p>
       <div class="form-group">
-        <label class="form-label">كلمة المرور الجديدة (4 أحرف على الأقل)</label>
+        <label class="form-label">${t('lbl_new_pw_min4')}</label>
         <input class="glass-field" type="password" name="newPassword" minlength="4" placeholder="••••••" required />
       </div>
       <div class="modal-footer">
-        <button type="button" class="glass-btn" id="btn-cancel-reset-pw">إلغاء</button>
-        <button type="submit" class="glass-btn glass-btn-primary">تحديث كلمة المرور</button>
+        <button type="button" class="glass-btn" id="btn-cancel-reset-pw">${t('btn_cancel')}</button>
+        <button type="submit" class="glass-btn glass-btn-primary">${t('btn_update_pw')}</button>
       </div>
     </form>
   `;
-  openModal('إعادة تعيين كلمة المرور', html);
+  openModal(t('modal_reset_pw'), html);
   document.getElementById('btn-cancel-reset-pw')?.addEventListener('click', closeModal);
 
   document.getElementById('reset-coach-pw-form')?.addEventListener('submit', async (e) => {
@@ -297,12 +312,12 @@ function openResetCoachPasswordModal(id, name) {
       const res = await window.gymAPI.resetCoachPassword({ id, newPassword: data.newPassword });
       if (res?.success) {
         closeModal();
-        showToast('success', 'تم التحديث', 'تم تغيير كلمة مرور الكوتش بنجاح');
+        showToast('success', t('toast_updated'), t('msg_pw_updated'));
       } else {
-        showToast('error', 'خطأ', 'تعذّر تغيير كلمة المرور');
+        showToast('error', t('toast_error'), t('toast_error'));
       }
     } catch {
-      showToast('error', 'خطأ', 'تعذّر تغيير كلمة المرور');
+      showToast('error', t('toast_error'), t('toast_error'));
     }
   });
 }
@@ -311,20 +326,20 @@ function openChangeAdminPasswordModal() {
   const html = `
     <form id="admin-pw-form" class="modal-form" autocomplete="off">
       <div class="form-group">
-        <label class="form-label">كلمة المرور الحالية</label>
+        <label class="form-label">${t('lbl_cur_pw')}</label>
         <input class="glass-field" type="password" name="currentPassword" required />
       </div>
       <div class="form-group">
-        <label class="form-label">كلمة المرور الجديدة (4 أحرف على الأقل)</label>
+        <label class="form-label">${t('lbl_new_pw_min4')}</label>
         <input class="glass-field" type="password" name="newPassword" minlength="4" required />
       </div>
       <div class="modal-footer">
-        <button type="button" class="glass-btn" id="btn-cancel-admin-pw">إلغاء</button>
-        <button type="submit" class="glass-btn glass-btn-primary">حفظ كلمة المرور</button>
+        <button type="button" class="glass-btn" id="btn-cancel-admin-pw">${t('btn_cancel')}</button>
+        <button type="submit" class="glass-btn glass-btn-primary">${t('btn_save')}</button>
       </div>
     </form>
   `;
-  openModal('تغيير كلمة مرور المدير العام', html);
+  openModal(t('modal_admin_pw'), html);
   document.getElementById('btn-cancel-admin-pw')?.addEventListener('click', closeModal);
 
   document.getElementById('admin-pw-form')?.addEventListener('submit', async (e) => {
@@ -334,12 +349,12 @@ function openChangeAdminPasswordModal() {
       const res = await window.gymAPI.changeAdminPassword(data);
       if (res?.success) {
         closeModal();
-        showToast('success', 'تم التحديث', 'تم تغيير كلمة مرور المدير بنجاح');
+        showToast('success', t('toast_updated'), t('msg_pw_updated'));
       } else {
-        showToast('error', 'خطأ', 'كلمة المرور الحالية غير صحيحة');
+        showToast('error', t('toast_error'), t('msg_cur_pw_wrong'));
       }
     } catch {
-      showToast('error', 'خطأ', 'تعذّر تحديث كلمة المرور');
+      showToast('error', t('toast_error'), t('toast_error'));
     }
   });
 }

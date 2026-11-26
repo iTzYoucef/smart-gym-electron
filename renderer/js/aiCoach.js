@@ -2,6 +2,7 @@
 // AI Personal Trainer & Nutritionist powered by Gemini 2.5 Flash
 
 import { openModal, closeModal, showToast, confirmDialog, unwrapIpc } from './app.js';
+import { t, getLang, getDateLocale } from './i18n.js';
 
 let _membersCache = [];
 let _boundEvents  = false;
@@ -10,6 +11,11 @@ let _boundEvents  = false;
 export async function initAiCoach() {
   if (!_boundEvents) {
     bindEvents();
+    window.addEventListener('lang-changed', () => {
+      refreshApiKeyBadge();
+      const sel = document.getElementById('ai-member-select');
+      if (sel?.value) loadMemberHistory(Number(sel.value));
+    });
     _boundEvents = true;
   }
   await Promise.all([loadMembersDropdown(), refreshApiKeyBadge()]);
@@ -23,7 +29,7 @@ async function loadMembersDropdown() {
     _membersCache = unwrapIpc(await window.gymAPI.getMembers(), []);
     const current = select.value;
 
-    select.innerHTML = `<option value="">— اختر العضو —</option>` + _membersCache.map((m) =>
+    select.innerHTML = `<option value="">${t('ai_select_member_opt')}</option>` + _membersCache.map((m) =>
       `<option value="${m.id}">${escHtml(m.full_name)} (${escHtml(m.barcode)})</option>`
     ).join('');
 
@@ -43,11 +49,11 @@ export async function refreshApiKeyBadge() {
   try {
     const status = await window.gymAPI.getApiKeyStatus();
     if (badge) {
-      badge.textContent = status.configured ? 'Gemini متصل ✓' : 'مفتاح API غير مضبوط';
+      badge.textContent = status.configured ? t('ai_key_connected') : t('ai_key_missing');
       badge.className   = `badge ${status.configured ? 'badge-active' : 'badge-warning'}`;
     }
     if (dashStatus && dashDot) {
-      dashStatus.textContent = status.configured ? 'مفعّل' : 'غير مفعّل';
+      dashStatus.textContent = status.configured ? t('sys_enabled') : t('sys_disabled');
       dashStatus.className   = `status-item-value ${status.configured ? 'text-success' : 'text-warning'}`;
       dashDot.className      = `status-item-dot ${status.configured ? 'dot-green' : 'dot-amber'}`;
     }
@@ -82,12 +88,12 @@ function bindEvents() {
     const data = Object.fromEntries(fd.entries());
 
     if (!data.member_id) {
-      showToast('error', 'تنبيه', 'يرجى اختيار العضو أولاً');
+      showToast('error', t('toast_warning'), t('msg_select_member_first'));
       return;
     }
 
     if (!navigator.onLine) {
-      showToast('error', 'وضع عدم الاتصال', 'يتطلب المدرب الذكي اتصالاً بالإنترنت لتوليد الخطط عبر Gemini');
+      showToast('error', t('err_offline'), t('msg_offline_ai'));
       return;
     }
 
@@ -98,14 +104,15 @@ function bindEvents() {
       const res = await window.gymAPI.generateAiPlan({
         ...data,
         member_name: member?.full_name || '',
+        lang: getLang(),
       });
 
       if (!res.success) {
         if (res.error === 'GEMINI_API_KEY_MISSING') {
-          showToast('error', 'مفتاح API مفقود', 'أضف مفتاح Gemini API من إعدادات المدرب الذكي');
+          showToast('error', t('msg_api_key_missing_title'), t('msg_api_key_missing'));
           openApiSettingsModal();
         } else {
-          showToast('error', 'فشل التوليد', `حدث خطأ أثناء الاتصال بـ Gemini: ${res.error}`);
+          showToast('error', t('toast_error'), `${t('msg_ai_gen_fail')}: ${res.error}`);
         }
         return;
       }
@@ -117,10 +124,10 @@ function bindEvents() {
         summary:    res.prompt_summary,
       });
 
-      showToast('success', 'تم إنشاء الخطة', 'تم توليد الخطة وحفظها في سجل العضو بنجاح');
+      showToast('success', t('toast_success'), t('msg_plan_generated'));
       await loadMemberHistory(Number(data.member_id));
     } catch (err) {
-      showToast('error', 'خطأ', 'تعذّر توليد الخطة التدريبية');
+      showToast('error', t('toast_error'), t('msg_ai_gen_fail'));
     } finally {
       setGenerating(false);
     }
@@ -153,42 +160,40 @@ export async function openApiSettingsModal() {
   const html = `
     <form id="api-settings-form" class="modal-form" autocomplete="off">
       <div class="form-group">
-        <label class="form-label">مفتاح Google Gemini API</label>
+        <label class="form-label">${t('lbl_gemini_key')}</label>
         <input
           class="glass-field mono"
           type="password"
           name="api_key"
           id="settings-api-key-input"
-          placeholder="${status.configured ? `الحالي: ${status.masked}` : 'AIzaSy...'}"
+          placeholder="${status.configured ? t('ph_current_key', { masked: status.masked }) : 'AIzaSy...'}"
         />
-        <small class="form-hint">
-          يتم حفظ المفتاح محلياً ويمكنك تحديثه في أي وقت. يُستخدم نموذج <code>gemini-2.5-flash</code>.
-        </small>
+        <small class="form-hint">${t('hint_gemini_key')}</small>
       </div>
       <div class="modal-footer">
-        <button type="button" class="glass-btn" id="btn-cancel-settings">إلغاء</button>
-        <button type="submit" class="glass-btn glass-btn-primary">حفظ المفتاح</button>
+        <button type="button" class="glass-btn" id="btn-cancel-settings">${t('btn_cancel')}</button>
+        <button type="submit" class="glass-btn glass-btn-primary">${t('btn_save_key')}</button>
       </div>
     </form>
   `;
 
-  openModal('إعدادات الذكاء الاصطناعي (Gemini)', html);
+  openModal(t('modal_api_settings'), html);
   document.getElementById('btn-cancel-settings')?.addEventListener('click', closeModal);
 
   document.getElementById('api-settings-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const val = document.getElementById('settings-api-key-input')?.value.trim();
     if (!val) {
-      showToast('error', 'تنبيه', 'أدخل مفتاح API صالحاً');
+      showToast('error', t('toast_warning'), t('msg_ai_key_invalid'));
       return;
     }
     try {
       await window.gymAPI.saveApiKey(val);
       await refreshApiKeyBadge();
       closeModal();
-      showToast('success', 'تم الحفظ', 'تم حفظ مفتاح Gemini API بنجاح');
+      showToast('success', t('toast_saved'), t('msg_ai_key_saved'));
     } catch {
-      showToast('error', 'خطأ', 'تعذّر حفظ مفتاح API');
+      showToast('error', t('toast_error'), t('toast_error'));
     }
   });
 }
@@ -206,37 +211,37 @@ function renderGeneratedPlan(plan, meta = {}) {
   container.innerHTML = `
     <div class="ai-result-header glass-panel">
       <div>
-        <h3>خطة ${escHtml(meta.memberName || 'العضو')}</h3>
+        <h3>${t('ai_plan_for', { name: escHtml(meta.memberName || t('lbl_member')) })}</h3>
         <p class="text-muted">${escHtml(meta.summary || '')}</p>
       </div>
       <div class="ai-header-actions">
         <div class="ai-macros-strip">
           <div class="macro-pill macro-cal">
-            <span>السعرات</span>
+            <span>${t('ai_calories')}</span>
             <strong>${Number(plan.calories_target || 0).toLocaleString('en-US')} kcal</strong>
           </div>
           <div class="macro-pill macro-pro">
-            <span>بروتين</span>
+            <span>${t('ai_protein')}</span>
             <strong>${macros.protein_g}g</strong>
           </div>
           <div class="macro-pill macro-carb">
-            <span>كارب</span>
+            <span>${t('ai_carbs')}</span>
             <strong>${macros.carbs_g}g</strong>
           </div>
           <div class="macro-pill macro-fat">
-            <span>دهون</span>
+            <span>${t('ai_fats')}</span>
             <strong>${macros.fats_g}g</strong>
           </div>
         </div>
         <button class="glass-btn glass-btn-primary" id="btn-export-ai-pdf" type="button">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-          تصدير PDF
+          ${t('btn_export_pdf')}
         </button>
       </div>
     </div>
 
     <div class="ai-section-block">
-      <h4 class="ai-block-title">برنامج التمرين الأسبوعي</h4>
+      <h4 class="ai-block-title">${t('ai_workout_title')}</h4>
       <div class="ai-workout-grid">
         ${workoutDays.map((day) => `
           <div class="glass-panel ai-day-card">
@@ -247,10 +252,10 @@ function renderGeneratedPlan(plan, meta = {}) {
             <table class="glass-table ai-ex-table">
               <thead>
                 <tr>
-                  <th>التمرين</th>
-                  <th>المجموعات</th>
-                  <th>التكرارات</th>
-                  <th>الراحة</th>
+                  <th>${t('th_exercise')}</th>
+                  <th>${t('th_sets')}</th>
+                  <th>${t('th_reps')}</th>
+                  <th>${t('th_rest')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -259,7 +264,7 @@ function renderGeneratedPlan(plan, meta = {}) {
                     <td class="member-name">${escHtml(ex.name)}</td>
                     <td class="mono">${ex.sets}</td>
                     <td class="mono">${escHtml(ex.reps)}</td>
-                    <td class="mono text-muted">${ex.rest_seconds}ث</td>
+                    <td class="mono text-muted">${ex.rest_seconds}${t('unit_sec')}</td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -270,7 +275,7 @@ function renderGeneratedPlan(plan, meta = {}) {
     </div>
 
     <div class="ai-section-block">
-      <h4 class="ai-block-title">النظام الغذائي اليومي</h4>
+      <h4 class="ai-block-title">${t('ai_diet_title')}</h4>
       <div class="ai-diet-grid">
         ${dietMeals.map((meal) => `
           <div class="glass-card ai-meal-card">
@@ -288,7 +293,7 @@ function renderGeneratedPlan(plan, meta = {}) {
 
     ${notes.length ? `
       <div class="glass-panel ai-notes-card">
-        <h4 class="ai-block-title">نصائح وإرشادات المدرب</h4>
+        <h4 class="ai-block-title">${t('ai_notes_title')}</h4>
         <ul class="ai-notes-list">
           ${notes.map((n) => `<li>${escHtml(n)}</li>`).join('')}
         </ul>
@@ -299,18 +304,19 @@ function renderGeneratedPlan(plan, meta = {}) {
   document.getElementById('btn-export-ai-pdf')?.addEventListener('click', async () => {
     try {
       const res = await window.gymAPI.exportPlanToPdf({
-        member: meta.member || { full_name: meta.memberName || 'متدرب' },
+        member: meta.member || { full_name: meta.memberName || 'Member' },
         plan,
         summary: meta.summary || '',
+        lang: getLang(),
       });
       if (res?.canceled) return;
       if (res?.success) {
-        showToast('success', 'تم التصدير', 'تم حفظ ملف PDF وفتحه بنجاح');
+        showToast('success', t('toast_success'), t('msg_pdf_exported'));
       } else {
-        showToast('error', 'خطأ', 'تعذّر تصدير ملف PDF');
+        showToast('error', t('toast_error'), t('msg_pdf_fail'));
       }
     } catch {
-      showToast('error', 'خطأ', 'حدث خطأ أثناء تصدير ملف PDF');
+      showToast('error', t('toast_error'), t('msg_pdf_fail'));
     }
   });
 }
@@ -328,7 +334,7 @@ async function loadMemberHistory(memberId) {
     }
 
     listEl.innerHTML = rows.map((row) => {
-      const dateStr = new Date(row.created_at).toLocaleDateString('ar-DZ-u-nu-latn', {
+      const dateStr = new Date(row.created_at).toLocaleDateString(getDateLocale(), {
         year: 'numeric', month: 'short', day: 'numeric',
       });
       return `
@@ -338,8 +344,8 @@ async function loadMemberHistory(memberId) {
             <div class="ai-history-date">${dateStr}</div>
           </div>
           <div class="row-actions">
-            <button class="glass-btn glass-btn-xs btn-view-ai-plan" data-id="${row.id}" type="button">عرض</button>
-            <button class="glass-btn glass-btn-xs btn-danger btn-del-ai-plan" data-id="${row.id}" type="button">حذف</button>
+            <button class="glass-btn glass-btn-xs btn-view-ai-plan" data-id="${row.id}" type="button">${t('btn_view')}</button>
+            <button class="glass-btn glass-btn-xs btn-danger btn-del-ai-plan" data-id="${row.id}" type="button">${t('btn_delete')}</button>
           </div>
         </div>
       `;
@@ -358,21 +364,21 @@ async function loadMemberHistory(memberId) {
             { member: member || { full_name: '' }, memberName: member?.full_name || '', createdAt: row.created_at, summary: row.prompt_summary }
           );
         } catch {
-          showToast('error', 'خطأ', 'بيانات هذه الخطة تالفة ولا يمكن عرضها');
+          showToast('error', t('toast_error'), t('msg_plan_corrupt'));
         }
       });
     });
 
     listEl.querySelectorAll('.btn-del-ai-plan').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const ok = await confirmDialog('هل تريد حذف هذه الخطة من سجل العضو؟');
+        const ok = await confirmDialog(t('confirm_delete_plan'));
         if (!ok) return;
         try {
           await window.gymAPI.deleteAiPlan(Number(btn.dataset.id));
-          showToast('success', 'تم الحذف', 'تم حذف الخطة بنجاح');
+          showToast('success', t('toast_deleted'), t('msg_plan_deleted'));
           await loadMemberHistory(memberId);
         } catch {
-          showToast('error', 'خطأ', 'تعذّر حذف الخطة');
+          showToast('error', t('toast_error'), t('toast_error'));
         }
       });
     });
@@ -384,7 +390,7 @@ async function loadMemberHistory(memberId) {
 function renderHistoryEmpty() {
   const listEl = document.getElementById('ai-history-list');
   if (listEl) {
-    listEl.innerHTML = `<div class="ai-history-empty">لا توجد خطط محفوظة لهذا العضو بعد</div>`;
+    listEl.innerHTML = `<div class="ai-history-empty">${t('ai_history_none')}</div>`;
   }
 }
 

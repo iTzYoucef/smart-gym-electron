@@ -1,0 +1,324 @@
+// renderer/js/settings.js
+// Comprehensive Settings View: Appearance, Gym Branding, Access Rules, Integrations & DB Backup/Restore
+
+import { showToast, confirmDialog, unwrapIpc, applyTheme, getSavedTheme } from './app.js';
+import { isAdmin } from './auth.js';
+import { t, setLang, getLang } from './i18n.js';
+
+let _bound = false;
+let _pendingLogoDataUrl = null;
+
+export function applyAccentColor(color) {
+  const cleaned = String(color || '#22d3ee').trim();
+  const root = document.documentElement;
+  root.style.setProperty('--accent-color', cleaned);
+  root.style.setProperty('--accent-cyan', cleaned);
+  try { localStorage.setItem('smartgym-accent', cleaned); } catch {}
+
+  document.querySelectorAll('.accent-swatch').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.color?.toLowerCase() === cleaned.toLowerCase());
+  });
+  window.dispatchEvent(new CustomEvent('theme-changed'));
+}
+
+export function applyGlassIntensity(level) {
+  const lvl = ['low', 'medium', 'high'].includes(level) ? level : 'medium';
+  const root = document.documentElement;
+  const presets = {
+    low:    { blur: 'blur(12px) saturate(160%)', blurLight: 'blur(10px) saturate(150%)' },
+    medium: { blur: 'blur(26px) saturate(190%)', blurLight: 'blur(20px) saturate(185%)' },
+    high:   { blur: 'blur(38px) saturate(220%)', blurLight: 'blur(30px) saturate(210%)' },
+  };
+  root.style.setProperty('--glass-blur', presets[lvl].blur);
+  root.style.setProperty('--glass-blur-light', presets[lvl].blurLight);
+  try { localStorage.setItem('smartgym-glass', lvl); } catch {}
+
+  document.querySelectorAll('.set-glass-opt').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.glass === lvl);
+  });
+}
+
+export function applySavedVisualPrefs() {
+  try {
+    const acc = localStorage.getItem('smartgym-accent');
+    if (acc) applyAccentColor(acc);
+    const glass = localStorage.getItem('smartgym-glass');
+    if (glass) applyGlassIntensity(glass);
+  } catch {}
+}
+
+export function applyGymBranding(settings) {
+  window.__gymSettings = { ...(window.__gymSettings || {}), ...settings };
+  const gymName = settings.gym_name || 'Smart Gym';
+  document.querySelectorAll('.brand-name, .login-title').forEach((el) => {
+    el.textContent = gymName;
+  });
+  document.querySelectorAll('.brand-logo, .login-logo').forEach((el) => {
+    if (settings.gym_logo) {
+      el.innerHTML = `<img src="${settings.gym_logo}" alt="Logo" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;" />`;
+    } else {
+      el.textContent = 'SG';
+    }
+  });
+}
+
+export async function hydratePublicBranding() {
+  try {
+    const data = unwrapIpc(await window.gymAPI.getBranding(), {});
+    applyGymBranding(data);
+  } catch {}
+}
+
+export async function hydrateSettingsFromServer() {
+  try {
+    const data = unwrapIpc(await window.gymAPI.getAllSettings(), {});
+    if (data.accent_color) applyAccentColor(data.accent_color);
+    if (data.glass_intensity) applyGlassIntensity(data.glass_intensity);
+    applyGymBranding(data);
+    return data;
+  } catch {
+    return {};
+  }
+}
+
+export async function initSettings() {
+  if (!_bound) {
+    bindSettingsEvents();
+    _bound = true;
+  }
+  syncAppearanceButtons();
+  const data = await hydrateSettingsFromServer();
+  populateSettingsForm(data);
+  if (isAdmin()) {
+    await loadSerialPortsIntoSelect(data.arduino_port || '');
+  }
+}
+
+function syncAppearanceButtons() {
+  const curTheme = getSavedTheme();
+  document.querySelectorAll('.set-theme-opt').forEach((b) => {
+    b.classList.toggle('active', b.dataset.setTheme === curTheme);
+  });
+  const curLang = getLang();
+  document.querySelectorAll('.set-lang-opt').forEach((b) => {
+    b.classList.toggle('active', b.dataset.setLang === curLang);
+  });
+  const curGlass = localStorage.getItem('smartgym-glass') || 'medium';
+  document.querySelectorAll('.set-glass-opt').forEach((b) => {
+    b.classList.toggle('active', b.dataset.glass === curGlass);
+  });
+  const curAccent = localStorage.getItem('smartgym-accent') || '#22d3ee';
+  document.querySelectorAll('.accent-swatch').forEach((b) => {
+    b.classList.toggle('active', b.dataset.color?.toLowerCase() === curAccent.toLowerCase());
+  });
+}
+
+function populateSettingsForm(data) {
+  if (!isAdmin()) return;
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
+  setVal('set-gym-name', data.gym_name || 'Smart Gym');
+  setVal('set-gym-phone', data.gym_phone || '');
+  setVal('set-gym-address', data.gym_address || '');
+  setVal('set-daypass-price', data.day_pass_price ?? '200');
+  setVal('set-cooldown-hours', data.cooldown_hours ?? '24');
+  setVal('set-gemini-key', data.gemini_api_key || '');
+  setVal('set-relay-duration', data.relay_duration_sec ?? '4');
+
+  const voiceEl = document.getElementById('set-voice-enabled');
+  if (voiceEl) voiceEl.checked = data.voice_enabled !== '0';
+
+  _pendingLogoDataUrl = data.gym_logo || '';
+  renderLogoPreview(_pendingLogoDataUrl);
+}
+
+function renderLogoPreview(dataUrl) {
+  const prev = document.getElementById('set-logo-preview');
+  const clrBtn = document.getElementById('btn-set-clear-logo');
+  if (!prev) return;
+  if (dataUrl) {
+    prev.innerHTML = `<img src="${dataUrl}" alt="Logo" />`;
+    clrBtn?.classList.remove('hidden');
+  } else {
+    prev.textContent = 'SG';
+    clrBtn?.classList.add('hidden');
+  }
+}
+
+async function loadSerialPortsIntoSelect(selectedPort = '') {
+  const sel = document.getElementById('set-arduino-port');
+  if (!sel) return;
+  try {
+    const ports = unwrapIpc(await window.gymAPI.listSerialPorts(), []);
+    sel.innerHTML = `<option value="">${t('hw_sim_opt')}</option>` + ports.map((p) =>
+      `<option value="${escAttr(p.path)}" ${p.path === selectedPort ? 'selected' : ''}>${escHtml(p.friendlyName || p.path)}</option>`
+    ).join('');
+  } catch {}
+}
+
+function bindSettingsEvents() {
+  // Theme & Lang quick switches
+  document.querySelectorAll('.set-theme-opt').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyTheme(btn.dataset.setTheme);
+      syncAppearanceButtons();
+    });
+  });
+
+  document.querySelectorAll('.set-lang-opt').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setLang(btn.dataset.setLang);
+      syncAppearanceButtons();
+    });
+  });
+
+  // Accent swatches
+  document.getElementById('set-accent-swatches')?.addEventListener('click', async (e) => {
+    const swatch = e.target.closest('.accent-swatch');
+    if (!swatch) return;
+    const color = swatch.dataset.color;
+    applyAccentColor(color);
+    try { await window.gymAPI.saveSettingsBatch({ accent_color: color }); } catch {}
+  });
+
+  // Glass intensity
+  document.getElementById('set-glass-tabs')?.addEventListener('click', async (e) => {
+    const opt = e.target.closest('.set-glass-opt');
+    if (!opt) return;
+    const level = opt.dataset.glass;
+    applyGlassIntensity(level);
+    try { await window.gymAPI.saveSettingsBatch({ glass_intensity: level }); } catch {}
+  });
+
+  // Logo uploader (resized to 160x160 PNG/JPEG dataUrl)
+  const logoFile = document.getElementById('set-logo-file');
+  document.getElementById('btn-set-upload-logo')?.addEventListener('click', () => logoFile?.click());
+  logoFile?.addEventListener('change', () => {
+    const file = logoFile.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const size = 160;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const minSide = Math.min(img.width, img.height);
+        ctx.drawImage(img, (img.width - minSide) / 2, (img.height - minSide) / 2, minSide, minSide, 0, 0, size, size);
+        _pendingLogoDataUrl = canvas.toDataURL('image/png');
+        renderLogoPreview(_pendingLogoDataUrl);
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+
+  document.getElementById('btn-set-clear-logo')?.addEventListener('click', () => {
+    _pendingLogoDataUrl = '';
+    renderLogoPreview('');
+  });
+
+  // Section B: Branding & Access Rules Save
+  document.getElementById('settings-branding-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const patch = {
+      gym_name: document.getElementById('set-gym-name')?.value.trim() || 'Smart Gym',
+      gym_phone: document.getElementById('set-gym-phone')?.value.trim() || '',
+      gym_address: document.getElementById('set-gym-address')?.value.trim() || '',
+      gym_logo: _pendingLogoDataUrl || '',
+      day_pass_price: document.getElementById('set-daypass-price')?.value || '200',
+      cooldown_hours: document.getElementById('set-cooldown-hours')?.value || '24',
+      voice_enabled: document.getElementById('set-voice-enabled')?.checked ? '1' : '0',
+    };
+    try {
+      const res = await window.gymAPI.saveSettingsBatch(patch);
+      if (res?.success) {
+        applyGymBranding(patch);
+        showToast('success', t('toast_saved'), t('msg_settings_saved'));
+      } else {
+        showToast('error', t('toast_error'), t('toast_error'));
+      }
+    } catch {
+      showToast('error', t('toast_error'), t('toast_error'));
+    }
+  });
+
+  // Section C: Integrations & Hardware
+  document.getElementById('btn-set-toggle-key')?.addEventListener('click', () => {
+    const inp = document.getElementById('set-gemini-key');
+    if (inp) inp.type = inp.type === 'password' ? 'text' : 'password';
+  });
+
+  document.getElementById('btn-set-refresh-ports')?.addEventListener('click', async () => {
+    const sel = document.getElementById('set-arduino-port');
+    await loadSerialPortsIntoSelect(sel?.value || '');
+    showToast('success', t('toast_updated'), t('toast_updated'));
+  });
+
+  document.getElementById('settings-integrations-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const patch = {
+      gemini_api_key: document.getElementById('set-gemini-key')?.value.trim() || '',
+      arduino_port: document.getElementById('set-arduino-port')?.value || '',
+      relay_duration_sec: document.getElementById('set-relay-duration')?.value || '4',
+    };
+    try {
+      const res = await window.gymAPI.saveSettingsBatch(patch);
+      if (res?.success) {
+        showToast('success', t('toast_saved'), t('msg_settings_saved'));
+      } else {
+        showToast('error', t('toast_error'), t('toast_error'));
+      }
+    } catch {
+      showToast('error', t('toast_error'), t('toast_error'));
+    }
+  });
+
+  document.getElementById('btn-set-test-gate')?.addEventListener('click', async () => {
+    try {
+      const res = await window.gymAPI.testDoorUnlock();
+      if (res?.hardware) {
+        showToast('success', 'Door Unlocked 🔓', t('msg_hw_door_sent', { port: res.port }));
+      } else {
+        showToast('success', 'Door Unlocked (Simulation) 🔓', t('msg_hw_door_sim'));
+      }
+    } catch {
+      showToast('error', t('toast_error'), t('toast_error'));
+    }
+  });
+
+  // Section D: Backup & Restore
+  document.getElementById('btn-set-backup-db')?.addEventListener('click', async () => {
+    try {
+      const res = await window.gymAPI.backupDb();
+      if (res?.canceled) return;
+      if (res?.success) showToast('success', t('msg_backup_ok_title'), t('msg_backup_ok'));
+      else showToast('error', t('toast_error'), t('msg_backup_err'));
+    } catch {
+      showToast('error', t('toast_error'), t('msg_backup_err'));
+    }
+  });
+
+  document.getElementById('btn-set-restore-db')?.addEventListener('click', async () => {
+    const ok = await confirmDialog(t('confirm_restore_db'));
+    if (!ok) return;
+    try {
+      const res = await window.gymAPI.restoreDb();
+      if (res?.canceled) return;
+      if (res?.success) showToast('success', t('toast_success'), t('msg_restore_ok'));
+      else showToast('error', t('toast_error'), t('toast_error'));
+    } catch {
+      showToast('error', t('toast_error'), t('toast_error'));
+    }
+  });
+}
+
+function escHtml(v) {
+  return String(v ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+function escAttr(v) {
+  return String(v ?? '').replace(/"/g, '&quot;');
+}

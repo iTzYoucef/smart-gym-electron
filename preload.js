@@ -5,6 +5,11 @@ contextBridge.exposeInMainWorld('gymAPI', {
   getAppInfo:       ()       => ipcRenderer.invoke('app:get-info'),
   getApiKeyStatus:  ()       => ipcRenderer.invoke('settings:get-api-key-status'),
   saveApiKey:       (apiKey) => ipcRenderer.invoke('settings:save-api-key', apiKey),
+  getAllSettings:    ()       => ipcRenderer.invoke('settings:getAll'),
+  getBranding:      ()       => ipcRenderer.invoke('settings:getBranding'),
+  saveSettingsBatch:(patch)  => ipcRenderer.invoke('settings:saveBatch', patch),
+  backupDb:         ()       => ipcRenderer.invoke('settings:backupDb'),
+  restoreDb:        ()       => ipcRenderer.invoke('settings:restoreDb'),
 
   // ── Authentication & Team (RBAC) ───────────────
   login:               (creds) => ipcRenderer.invoke('auth:login', creds),
@@ -21,9 +26,10 @@ contextBridge.exposeInMainWorld('gymAPI', {
   getDashboardStats:   () => ipcRenderer.invoke('dashboard:get-stats'),
   getRevenueChart:     () => ipcRenderer.invoke('dashboard:get-revenue-chart'),
   getGoalDistribution: () => ipcRenderer.invoke('dashboard:get-goal-distribution'),
-  getExpiringAlerts:   () => ipcRenderer.invoke('dashboard:get-expiring-alerts'),
-  getPeakHours:        () => ipcRenderer.invoke('dashboard:get-peak-hours'),
-  getAiInsights:       () => ipcRenderer.invoke('dashboard:get-ai-insights'),
+  getExpiringAlerts:   ()     => ipcRenderer.invoke('dashboard:get-expiring-alerts'),
+  getPeakHours:        ()     => ipcRenderer.invoke('dashboard:get-peak-hours'),
+  getAiInsights:       (lang) => ipcRenderer.invoke('dashboard:get-ai-insights', lang),
+  getOverviewWidgets:  ()     => ipcRenderer.invoke('dashboard:get-overview-widgets'),
 
   // ── Backup & Clipboard ─────────────────────────
   exportBackup:    ()     => ipcRenderer.invoke('backup:export'),
@@ -51,12 +57,13 @@ contextBridge.exposeInMainWorld('gymAPI', {
   checkIn:            (barcode, options) => ipcRenderer.invoke('attendance:check-in', barcode, options),
   getTodayAttendance: ()                 => ipcRenderer.invoke('attendance:get-today'),
   recordDayPass:      (data)             => ipcRenderer.invoke('attendance:day-pass', data),
+  undoDayPass:        (id)               => ipcRenderer.invoke('attendance:undo-day-pass', id),
 
   // ── Body Progress & AI Adjust ──────────────────
   getMemberProgress:  (memberId) => ipcRenderer.invoke('progress:get-by-member', memberId),
   addMemberProgress:  (data)     => ipcRenderer.invoke('progress:add', data),
   deleteProgressLog:  (id)       => ipcRenderer.invoke('progress:delete', id),
-  adjustAiPlan:       (memberId) => ipcRenderer.invoke('ai:adjust-plan', memberId),
+  adjustAiPlan:       (memberId, lang) => ipcRenderer.invoke('ai:adjust-plan', memberId, lang),
 
   // ── AI Coach & PDF ─────────────────────────────
   generateAiPlan:    (payload)  => ipcRenderer.invoke('ai:generate-plan', payload),
@@ -77,4 +84,9 @@ contextBridge.exposeInMainWorld('gymAPI', {
   getHardwareStatus: ()     => ipcRenderer.invoke('hardware:get-status'),
   setHardwarePort:   (port) => ipcRenderer.invoke('hardware:set-port', port),
   testDoorUnlock:    ()     => ipcRenderer.invoke('hardware:test-unlock'),
+
+  // ── Admin Audit Log ────────────────────────────
+  getAuditLogs:      (filters) => ipcRenderer.invoke('audit:getAll', filters),
+  exportAuditCsv:    (filters) => ipcRenderer.invoke('audit:exportCsv', filters),
+  clearOldAuditLogs: ()        => ipcRenderer.invoke('audit:clearOld'),
 });
