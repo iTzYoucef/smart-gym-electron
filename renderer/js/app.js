@@ -268,6 +268,36 @@ export function confirmDialog(message) {
 }
 
 // ═══════════════════════════════════════════════════════════
+// THEME SYSTEM (iOS 26 Dark / Light Liquid Glass)
+// ═══════════════════════════════════════════════════════════
+function getSavedTheme() {
+  try {
+    const t = localStorage.getItem('smartgym-theme');
+    return t === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+function applyTheme(theme) {
+  const next = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  try { localStorage.setItem('smartgym-theme', next); } catch {}
+
+  const iconEl  = document.getElementById('theme-toggle-icon');
+  const labelEl = document.getElementById('theme-toggle-label');
+  if (iconEl)  iconEl.textContent  = next === 'light' ? '🌙' : '☀️';
+  if (labelEl) labelEl.textContent = next === 'light' ? 'داكن' : 'فاتح';
+
+  window.dispatchEvent(new CustomEvent('theme-changed', { detail: { theme: next } }));
+}
+
+function toggleTheme() {
+  const current = document.documentElement.getAttribute('data-theme') || getSavedTheme();
+  applyTheme(current === 'light' ? 'dark' : 'light');
+}
+
+// ═══════════════════════════════════════════════════════════
 // GLOBAL EVENT WIRING
 // ═══════════════════════════════════════════════════════════
 function setupGlobalEvents() {
@@ -277,6 +307,7 @@ function setupGlobalEvents() {
 
   document.getElementById('modal-close')?.addEventListener('click', closeModal);
 
+  document.getElementById('btn-theme-toggle')?.addEventListener('click', toggleTheme);
   document.getElementById('btn-hardware-settings')?.addEventListener('click', openHardwareSettingsModal);
   document.getElementById('btn-day-pass')?.addEventListener('click', openDayPassModal);
 
@@ -301,6 +332,7 @@ function setupGlobalEvents() {
 // BOOT
 // ═══════════════════════════════════════════════════════════
 document.addEventListener('DOMContentLoaded', async () => {
+  applyTheme(getSavedTheme());
   setupNavigation();
   setupGlobalEvents();
   bindTopbarBarcode();

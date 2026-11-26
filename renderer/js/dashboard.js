@@ -23,10 +23,52 @@ let _revenueChart = null;
 let _goalsChart   = null;
 let _boundEvents  = false;
 
+function getChartPalette() {
+  const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+  return {
+    tickColor:      isLight ? '#475569' : '#8b9ab5',
+    legendColor:    isLight ? '#1e293b' : '#cbd5e1',
+    gridColor:      isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(255, 255, 255, 0.06)',
+    tooltipBg:      isLight ? 'rgba(255, 255, 255, 0.94)' : 'rgba(10, 14, 28, 0.92)',
+    tooltipTitle:   isLight ? '#0f172a' : '#f0f2f8',
+    tooltipBody:    isLight ? '#0284c7' : '#22d3ee',
+    tooltipGoal:    isLight ? '#334155' : '#e2e8f0',
+    tooltipBorder:  isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255,255,255,0.14)',
+    doughnutBorder: isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(10, 14, 28, 0.9)',
+  };
+}
+
+function updateChartsTheme() {
+  const p = getChartPalette();
+  if (_revenueChart) {
+    const opts = _revenueChart.options;
+    opts.plugins.legend.labels.color = p.legendColor;
+    opts.plugins.tooltip.backgroundColor = p.tooltipBg;
+    opts.plugins.tooltip.titleColor = p.tooltipTitle;
+    opts.plugins.tooltip.bodyColor = p.tooltipBody;
+    opts.plugins.tooltip.borderColor = p.tooltipBorder;
+    opts.scales.x.ticks.color = p.tickColor;
+    opts.scales.y.ticks.color = p.tickColor;
+    opts.scales.y.grid.color = p.gridColor;
+    _revenueChart.update();
+  }
+  if (_goalsChart) {
+    const opts = _goalsChart.options;
+    _goalsChart.data.datasets[0].borderColor = p.doughnutBorder;
+    opts.plugins.legend.labels.color = p.legendColor;
+    opts.plugins.tooltip.backgroundColor = p.tooltipBg;
+    opts.plugins.tooltip.titleColor = p.tooltipTitle;
+    opts.plugins.tooltip.bodyColor = p.tooltipGoal;
+    opts.plugins.tooltip.borderColor = p.tooltipBorder;
+    _goalsChart.update();
+  }
+}
+
 // ─── Entry point ─────────────────────────────────────────────────────────────
 export async function initDashboard() {
   if (!_boundEvents) {
     bindAlertActions();
+    window.addEventListener('theme-changed', updateChartsTheme);
     _boundEvents = true;
   }
   await refreshDashboard();
@@ -100,6 +142,8 @@ function renderRevenueChart(rows) {
   posGrad.addColorStop(0, 'rgba(167, 139, 250, 0.6)');
   posGrad.addColorStop(1, 'rgba(124, 58, 237, 0.1)');
 
+  const p = getChartPalette();
+
   _revenueChart = new window.Chart(ctx, {
     type: 'bar',
     data: {
@@ -136,7 +180,7 @@ function renderRevenueChart(rows) {
           position: 'top',
           rtl: true,
           labels: {
-            color: '#cbd5e1',
+            color: p.legendColor,
             usePointStyle: true,
             pointStyle: 'circle',
             font: { family: 'Cairo', size: 11 },
@@ -144,10 +188,10 @@ function renderRevenueChart(rows) {
         },
         tooltip: {
           rtl: true,
-          backgroundColor: 'rgba(10, 14, 28, 0.92)',
-          titleColor: '#f0f2f8',
-          bodyColor: '#22d3ee',
-          borderColor: 'rgba(255,255,255,0.14)',
+          backgroundColor: p.tooltipBg,
+          titleColor: p.tooltipTitle,
+          bodyColor: p.tooltipBody,
+          borderColor: p.tooltipBorder,
           borderWidth: 1,
           padding: 10,
           callbacks: {
@@ -158,13 +202,13 @@ function renderRevenueChart(rows) {
       scales: {
         x: {
           grid: { display: false },
-          ticks: { color: '#8b9ab5', font: { family: 'Cairo', size: 11 } },
+          ticks: { color: p.tickColor, font: { family: 'Cairo', size: 11 } },
         },
         y: {
           beginAtZero: true,
-          grid: { color: 'rgba(255, 255, 255, 0.06)' },
+          grid: { color: p.gridColor },
           ticks: {
-            color: '#8b9ab5',
+            color: p.tickColor,
             font: { family: 'Cairo', size: 11 },
             callback: (v) => Number(v).toLocaleString('en-US'),
           },
@@ -206,6 +250,8 @@ function renderGoalsChart(rows) {
     return;
   }
 
+  const p = getChartPalette();
+
   _goalsChart = new window.Chart(canvas.getContext('2d'), {
     type: 'doughnut',
     data: {
@@ -214,7 +260,7 @@ function renderGoalsChart(rows) {
         {
           data,
           backgroundColor: colors,
-          borderColor: 'rgba(10, 14, 28, 0.9)',
+          borderColor: p.doughnutBorder,
           borderWidth: 3,
           hoverOffset: 8,
         },
@@ -229,7 +275,7 @@ function renderGoalsChart(rows) {
           position: 'bottom',
           rtl: true,
           labels: {
-            color: '#cbd5e1',
+            color: p.legendColor,
             padding: 14,
             usePointStyle: true,
             pointStyle: 'circle',
@@ -238,10 +284,10 @@ function renderGoalsChart(rows) {
         },
         tooltip: {
           rtl: true,
-          backgroundColor: 'rgba(10, 14, 28, 0.92)',
-          titleColor: '#f0f2f8',
-          bodyColor: '#e2e8f0',
-          borderColor: 'rgba(255,255,255,0.14)',
+          backgroundColor: p.tooltipBg,
+          titleColor: p.tooltipTitle,
+          bodyColor: p.tooltipGoal,
+          borderColor: p.tooltipBorder,
           borderWidth: 1,
           padding: 10,
           callbacks: {

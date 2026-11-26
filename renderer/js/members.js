@@ -565,8 +565,22 @@ export async function openMemberDetailsModal(member) {
           maintainAspectRatio: false,
           plugins: { legend: { display: false } },
           scales: {
-            x: { ticks: { color: '#8b9ab5', font: { size: 10 } }, grid: { display: false } },
-            y: { ticks: { color: '#8b9ab5', font: { size: 10 } }, grid: { color: 'rgba(255,255,255,0.06)' } },
+            x: {
+              ticks: {
+                color: document.documentElement.getAttribute('data-theme') === 'light' ? '#475569' : '#8b9ab5',
+                font: { size: 10 },
+              },
+              grid: { display: false },
+            },
+            y: {
+              ticks: {
+                color: document.documentElement.getAttribute('data-theme') === 'light' ? '#475569' : '#8b9ab5',
+                font: { size: 10 },
+              },
+              grid: {
+                color: document.documentElement.getAttribute('data-theme') === 'light' ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.06)',
+              },
+            },
           },
         },
       });

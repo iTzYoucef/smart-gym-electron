@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -14,6 +14,25 @@
   <link rel="stylesheet" href="./css/style.css" />
 </head>
 <body>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('smartgym-theme');
+        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {}
+    })();
+  </script>
+
+  <!-- Inline SVG Liquid Glass Refraction Filter -->
+  <svg aria-hidden="true" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none">
+    <defs>
+      <filter id="ios26-liquid-refraction" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.014 0.018" numOctaves="2" seed="7" result="noise" />
+        <feGaussianBlur in="noise" stdDeviation="2" result="softNoise" />
+        <feDisplacementMap in="SourceGraphic" in2="softNoise" scale="3" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+    </defs>
+  </svg>
 
   <!-- ══ AMBIENT ORBS ══ -->
   <div class="ambient" aria-hidden="true">
@@ -103,6 +122,10 @@
           </div>
           <button class="glass-btn glass-btn-daypass" id="btn-day-pass" title="دفع حصة واحدة وفتح البوابة" type="button">
             🎟️ دفع حصة واحدة وفتح البوابة
+          </button>
+          <button class="glass-btn glass-btn-theme" id="btn-theme-toggle" title="تبديل المظهر (داكن / فاتح)" type="button" aria-label="تبديل المظهر">
+            <span id="theme-toggle-icon">☀️</span>
+            <span id="theme-toggle-label">فاتح</span>
           </button>
           <button class="glass-btn glass-btn-icon" id="btn-hardware-settings" title="إعدادات قفل الباب والأجهزة (NFC / Arduino)" type="button" aria-label="إعدادات الأجهزة">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
