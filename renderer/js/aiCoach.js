@@ -3,6 +3,7 @@
 
 import { openModal, closeModal, showToast, confirmDialog, unwrapIpc } from './app.js';
 import { t, getLang, getDateLocale } from './i18n.js';
+import { svgIcon } from './icons.js';
 
 let _membersCache = [];
 let _boundEvents  = false;
@@ -49,8 +50,10 @@ export async function refreshApiKeyBadge() {
   try {
     const status = await window.gymAPI.getApiKeyStatus();
     if (badge) {
-      badge.textContent = status.configured ? t('ai_key_connected') : t('ai_key_missing');
-      badge.className   = `badge ${status.configured ? 'badge-active' : 'badge-warning'}`;
+      badge.innerHTML = status.configured
+        ? `${svgIcon('check', 12)} ${t('ai_key_connected')}`
+        : t('ai_key_missing');
+      badge.className = `badge ${status.configured ? 'badge-active' : 'badge-warning'}`;
     }
     if (dashStatus && dashDot) {
       dashStatus.textContent = status.configured ? t('sys_enabled') : t('sys_disabled');

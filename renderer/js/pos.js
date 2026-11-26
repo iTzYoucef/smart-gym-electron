@@ -3,6 +3,7 @@
 
 import { openModal, closeModal, showToast, confirmDialog, unwrapIpc } from './app.js';
 import { t } from './i18n.js';
+import { svgIcon } from './icons.js';
 
 function getCategories() {
   return {
@@ -96,7 +97,7 @@ function renderProducts() {
         <div class="pos-card-top">
           <span class="plan-chip">${CATEGORIES[p.category] || p.category}</span>
           <div class="pos-card-tools">
-            <button type="button" class="glass-btn glass-btn-xs btn-edit-product" data-id="${p.id}" title="تعديل / تزويد المخزون">✎</button>
+            <button type="button" class="glass-btn glass-btn-xs btn-edit-product" data-id="${p.id}" title="تعديل / تزويد المخزون">${svgIcon('edit', 13)}</button>
             <button type="button" class="glass-btn glass-btn-xs btn-danger btn-del-product" data-id="${p.id}" data-name="${escAttr(p.name)}" title="حذف">×</button>
           </div>
         </div>

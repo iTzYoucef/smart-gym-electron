@@ -63,6 +63,7 @@ function memberSubSelect(whereClause = '', params = []) {
     SELECT m.*,
       s.plan_name AS sub_plan, s.end_date AS sub_end_date, s.price AS sub_price,
       s.amount_paid AS sub_amount_paid, s.amount_due AS sub_amount_due, s.is_frozen AS sub_is_frozen,
+      s.sessions_total AS sub_sessions_total, s.sessions_remaining AS sub_sessions_remaining,
       CAST(julianday(s.end_date) - julianday(date('now', 'localtime')) AS INTEGER) AS days_remaining,
       CASE
         WHEN s.end_date IS NULL THEN 'none'
@@ -73,7 +74,7 @@ function memberSubSelect(whereClause = '', params = []) {
       END AS subscription_status
     FROM members m
     LEFT JOIN (
-      SELECT s1.member_id, s1.plan_name, s1.end_date, s1.price, s1.amount_paid, s1.amount_due, s1.is_frozen
+      SELECT s1.member_id, s1.plan_name, s1.end_date, s1.price, s1.amount_paid, s1.amount_due, s1.is_frozen, s1.sessions_total, s1.sessions_remaining
       FROM subscriptions s1
       WHERE s1.id = (
         SELECT s2.id FROM subscriptions s2
@@ -754,14 +755,27 @@ function registerIpcHandlers() {
     const due       = Math.max(0, price - paid);
     const planName  = String(data.plan_name || '').trim() || 'اشتراك';
 
+    const sessionTrackingRow = db.prepare("SELECT value FROM settings WHERE key = 'enable_session_tracking'").get();
+    const sessionTrackingOn = sessionTrackingRow?.value === '1';
+    let sessionsTotal = null;
+    let sessionsRemaining = null;
+    if (sessionTrackingOn && !data.sessions_unlimited && data.sessions_total !== null && data.sessions_total !== undefined && data.sessions_total !== '') {
+      const parsedSessions = parseInt(data.sessions_total, 10);
+      if (Number.isFinite(parsedSessions) && parsedSessions > 0) {
+        sessionsTotal = parsedSessions;
+        sessionsRemaining = parsedSessions;
+      }
+    }
+
     db.prepare(`UPDATE subscriptions SET status='superseded' WHERE member_id=? AND status='active'`).run(memberId);
     const result = db.prepare(`
-      INSERT INTO subscriptions (member_id,plan_name,price,amount_paid,amount_due,start_date,end_date,status)
-      VALUES (?,?,?,?,?,?,?,'active')
-    `).run(memberId, planName, price, paid, due, startDate, endDate);
+      INSERT INTO subscriptions (member_id,plan_name,price,amount_paid,amount_due,start_date,end_date,status,sessions_total,sessions_remaining)
+      VALUES (?,?,?,?,?,?,?,'active',?,?)
+    `).run(memberId, planName, price, paid, due, startDate, endDate, sessionsTotal, sessionsRemaining);
     const memberRow = db.prepare('SELECT full_name FROM members WHERE id = ?').get(memberId);
     const dueText = due > 0 ? ` (Paid: ${paid} DZD, Debt: ${due} DZD)` : ` (Paid: ${paid} DZD)`;
-    recordAudit('SUBSCRIPTION', `${memberRow?.full_name || memberId} — ${planName}${dueText}`);
+    const sessText = sessionsTotal !== null ? ` · ${sessionsTotal} sessions` : '';
+    recordAudit('SUBSCRIPTION', `${memberRow?.full_name || memberId} — ${planName}${dueText}${sessText}`);
     return { id: result.lastInsertRowid, end_date: endDate, amount_due: due };
   });
 
@@ -835,6 +849,22 @@ function registerIpcHandlers() {
     if (!sub) return { success: false, data: null, error: 'no_active_sub', member };
     if (sub.is_frozen === 1) return { success: false, data: null, error: 'frozen', member, subscription: sub };
 
+    // Session-Based Tracking Check (only when enable_session_tracking === '1' and subscription is session-limited)
+    const sessionTrackingRow = db.prepare("SELECT value FROM settings WHERE key = 'enable_session_tracking'").get();
+    const sessionTrackingOn = sessionTrackingRow?.value === '1';
+    const isSessionTracked = sessionTrackingOn && sub.sessions_total !== null && sub.sessions_total !== undefined;
+    const noSessionsLeft = isSessionTracked && Number(sub.sessions_remaining ?? 0) <= 0;
+
+    if (!override && noSessionsLeft) {
+      return {
+        success: false,
+        data: null,
+        error: 'no_sessions',
+        member,
+        subscription: sub,
+      };
+    }
+
     // Configurable Anti-Passback Check (unless Admin Override is explicitly set)
     const cooldownRow = db.prepare("SELECT value FROM settings WHERE key = 'cooldown_hours'").get();
     const cooldownHours = Math.max(0, parseFloat(cooldownRow?.value ?? '24') || 0);
@@ -864,8 +894,15 @@ function registerIpcHandlers() {
     const staffName = currentUser?.full_name || null;
     db.prepare(`INSERT INTO attendance (member_id,check_in_time,is_override,checked_in_by) VALUES (?,datetime('now','localtime'),?,?)`)
       .run(member.id, override ? 1 : 0, staffName);
+
+    if (isSessionTracked && Number(sub.sessions_remaining ?? 0) > 0) {
+      db.prepare('UPDATE subscriptions SET sessions_remaining = MAX(0, COALESCE(sessions_remaining, 0) - 1) WHERE id = ?').run(sub.id);
+      sub.sessions_remaining = Math.max(0, Number(sub.sessions_remaining ?? 0) - 1);
+    }
+
     if (override) {
-      recordAudit('CHECKIN_OVERRIDE', `Manual cooldown override: ${member.full_name} (${member.barcode})`);
+      const reason = noSessionsLeft ? 'Manual session-limit override (0 remaining)' : 'Manual cooldown override';
+      recordAudit('CHECKIN_OVERRIDE', `${reason}: ${member.full_name} (${member.barcode})`);
     }
     const door = await doorService.unlockDoor();
     return {
@@ -1220,6 +1257,177 @@ function registerIpcHandlers() {
     const r = getDb().prepare("DELETE FROM audit_logs WHERE created_at < datetime('now', 'localtime', '-30 days')").run();
     recordAudit('SETTINGS', `Cleared ${r.changes} old audit log(s) (> 30 days)`);
     return { changes: r.changes };
+  });
+
+  // ═══════════════════════════════════════════════
+  // ANALYTICS: ADMIN FINANCIAL REPORT EXPORT (CSV)
+  // ═══════════════════════════════════════════════
+  safeHandle('analytics:exportFinancialReport', async (_, params = {}) => {
+    if (currentUser?.role !== 'admin') throw new Error('Unauthorized');
+    if (!mainWindow) return { success: false, data: null, error: 'no_window' };
+
+    const db = getDb();
+    const isEn = params?.lang === 'en';
+    const periodType = ['month', 'all', 'custom'].includes(params?.periodType) ? params.periodType : 'month';
+
+    const now = new Date();
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const todayStr = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+    const monthStart = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-01`;
+    const monthEnd = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate())}`;
+
+    let fromDate = monthStart;
+    let toDate = monthEnd;
+    let periodLabel = isEn ? `This Month (${monthStart} to ${monthEnd})` : `هذا الشهر (${monthStart} إلى ${monthEnd})`;
+    let fileSuffix = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}`;
+
+    if (periodType === 'custom') {
+      const s = String(params?.startDate || '').trim() || monthStart;
+      const e = String(params?.endDate || '').trim() || todayStr;
+      fromDate = s <= e ? s : e;
+      toDate = s <= e ? e : s;
+      periodLabel = `${fromDate} -> ${toDate}`;
+      fileSuffix = `${fromDate}_to_${toDate}`;
+    } else if (periodType === 'all') {
+      fromDate = null;
+      toDate = null;
+      periodLabel = isEn ? 'All Time' : 'كل الفترات';
+      fileSuffix = 'All_Time';
+    }
+
+    const tableExists = (name) => Boolean(
+      db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name)
+    );
+    const dateFilter = (col) => (fromDate && toDate ? `WHERE date(${col}) BETWEEN ? AND ?` : '');
+    const dateParams = fromDate && toDate ? [fromDate, toDate] : [];
+
+    // 1. Subscriptions
+    const subRows = db.prepare(`
+      SELECT date(s.start_date) AS tx_date, m.full_name AS party, s.plan_name,
+             COALESCE(s.amount_paid, 0) AS amount_paid, COALESCE(s.amount_due, 0) AS amount_due
+      FROM subscriptions s
+      JOIN members m ON s.member_id = m.id
+      ${dateFilter('s.start_date')}
+      ORDER BY s.start_date DESC, s.id DESC
+    `).all(...dateParams);
+    const subsTotal = subRows.reduce((sum, r) => sum + Number(r.amount_paid || 0), 0);
+    const totalDebt = subRows.reduce((sum, r) => sum + Number(r.amount_due || 0), 0);
+
+    // 2. Day Passes
+    const dayPassRows = db.prepare(`
+      SELECT date(pass_date) AS tx_date, guest_name AS party,
+             COALESCE(price, 0) AS amount_paid, COALESCE(created_by, '') AS recorded_by
+      FROM day_passes
+      ${dateFilter('pass_date')}
+      ORDER BY pass_date DESC, id DESC
+    `).all(...dateParams);
+    const dayPassTotal = dayPassRows.reduce((sum, r) => sum + Number(r.amount_paid || 0), 0);
+
+    // 3. POS Sales
+    let posRows = [];
+    if (tableExists('sales')) {
+      posRows = db.prepare(`
+        SELECT date(s.sale_date) AS tx_date,
+               COALESCE(p.name, 'POS') || ' (x' || COALESCE(s.qty, 1) || ')' AS party,
+               COALESCE(s.total_price, 0) AS amount_paid
+        FROM sales s
+        LEFT JOIN products p ON s.product_id = p.id
+        ${dateFilter('s.sale_date')}
+        ORDER BY s.sale_date DESC, s.id DESC
+      `).all(...dateParams);
+    }
+    const posTotal = posRows.reduce((sum, r) => sum + Number(r.amount_paid || 0), 0);
+
+    // 4. Expenses (safe if table not yet created)
+    let expenseRows = [];
+    if (tableExists('expenses')) {
+      expenseRows = db.prepare(`
+        SELECT date(expense_date) AS exp_date, title, category,
+               COALESCE(amount, 0) AS amount, COALESCE(notes, '') AS notes,
+               COALESCE(created_by, '') AS recorded_by
+        FROM expenses
+        ${dateFilter('expense_date')}
+        ORDER BY expense_date DESC, id DESC
+      `).all(...dateParams);
+    }
+    const totalExpenses = expenseRows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+    const grossRevenue = subsTotal + dayPassTotal + posTotal;
+    const netProfit = grossRevenue - totalExpenses;
+
+    const gymName = db.prepare("SELECT value FROM settings WHERE key = 'gym_name'").get()?.value || 'Smart Gym';
+    const exportedBy = currentUser?.full_name || currentUser?.username || 'Admin';
+    const exportDate = `${todayStr} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+
+    const saveRes = await dialog.showSaveDialog(mainWindow, {
+      title: isEn ? 'Export Financial Accounting Report (CSV)' : 'تصدير الكشف المحاسبي (CSV)',
+      defaultPath: `SmartGym_Financial_Report_${fileSuffix}.csv`,
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+    });
+    if (saveRes.canceled || !saveRes.filePath) return { canceled: true };
+
+    const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rowCsv = (cols) => cols.map(csvCell).join(',');
+
+    const incomeRows = [
+      ...subRows.map((r) => ({
+        date: r.tx_date || '',
+        type: isEn ? `Subscription (${r.plan_name})` : `اشتراك (${r.plan_name})`,
+        party: r.party || '',
+        paid: Number(r.amount_paid || 0),
+        debt: Number(r.amount_due || 0),
+        by: '',
+      })),
+      ...dayPassRows.map((r) => ({
+        date: r.tx_date || '',
+        type: isEn ? 'Day Pass' : 'حصة واحدة',
+        party: r.party || '',
+        paid: Number(r.amount_paid || 0),
+        debt: 0,
+        by: r.recorded_by || '',
+      })),
+      ...posRows.map((r) => ({
+        date: r.tx_date || '',
+        type: isEn ? 'POS Sale' : 'مبيعات POS',
+        party: r.party || '',
+        paid: Number(r.amount_paid || 0),
+        debt: 0,
+        by: '',
+      })),
+    ].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+    const lines = [
+      // Section 1: Executive Financial Summary
+      rowCsv([isEn ? 'Section 1: Executive Financial Summary' : 'القسم 1: ملخص الأداء المالي']),
+      rowCsv([isEn ? 'Gym Name' : 'اسم الصالة', gymName]),
+      rowCsv([isEn ? 'Report Period' : 'فترة التقرير', periodLabel]),
+      rowCsv([isEn ? 'Exported By' : 'تم التصدير بواسطة', exportedBy]),
+      rowCsv([isEn ? 'Export Date' : 'تاريخ التصدير', exportDate]),
+      rowCsv([isEn ? 'Subscriptions Revenue (DZD)' : 'مداخيل الاشتراكات (DZD)', subsTotal]),
+      rowCsv([isEn ? 'Day-Passes Revenue (DZD)' : 'مداخيل الحصص الفردية (DZD)', dayPassTotal]),
+      rowCsv([isEn ? 'POS / Store Sales (DZD)' : 'مبيعات المتجر POS (DZD)', posTotal]),
+      rowCsv([isEn ? 'Gross Revenue (DZD)' : 'إجمالي المداخيل (DZD)', grossRevenue]),
+      rowCsv([isEn ? 'Total Expenses (DZD)' : 'إجمالي المصاريف (DZD)', totalExpenses]),
+      rowCsv([isEn ? 'Net Profit (DZD)' : 'صافي الربح (DZD)', netProfit]),
+      rowCsv([isEn ? 'Total Unpaid Member Debts (DZD)' : 'إجمالي ديون الأعضاء المتبقية (DZD)', totalDebt]),
+      '',
+      // Section 2: Detailed Income Transactions
+      rowCsv([isEn ? 'Section 2: Detailed Income Transactions' : 'القسم 2: تفاصيل المداخيل']),
+      rowCsv(isEn
+        ? ['Date', 'Type', 'Member / Guest', 'Amount Paid (DZD)', 'Remaining Debt (DZD)', 'Recorded By']
+        : ['التاريخ', 'النوع', 'العضو / الزائر', 'المبلغ المدفوع (DZD)', 'الدين المتبقي (DZD)', 'سجل بواسطة']),
+      ...incomeRows.map((r) => rowCsv([r.date, r.type, r.party, r.paid, r.debt, r.by])),
+      '',
+      // Section 3: Detailed Expenses Breakdown
+      rowCsv([isEn ? 'Section 3: Detailed Expenses Breakdown' : 'القسم 3: تفاصيل المصاريف']),
+      rowCsv(isEn
+        ? ['Date', 'Title', 'Category', 'Amount (DZD)', 'Notes', 'Recorded By']
+        : ['التاريخ', 'العنوان', 'الفئة', 'المبلغ (DZD)', 'ملاحظات', 'سجل بواسطة']),
+      ...expenseRows.map((e) => rowCsv([e.exp_date, e.title, e.category, e.amount, e.notes, e.recorded_by])),
+    ];
+
+    fs.writeFileSync(saveRes.filePath, '\uFEFF' + lines.join('\r\n'), 'utf8');
+    recordAudit('EXPORT', `Exported financial report CSV (${periodLabel}) -> ${path.basename(saveRes.filePath)}`);
+    return { exported: true, filePath: saveRes.filePath };
   });
 
   // ═══════════════════════════════════════════════

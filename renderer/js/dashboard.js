@@ -4,6 +4,7 @@
 import { showToast, renderAvatarHtml, unwrapIpc } from './app.js';
 import { isAdmin } from './auth.js';
 import { t, getLang, getDateLocale, translatePlanName } from './i18n.js';
+import { svgIcon } from './icons.js';
 
 function getGoalLabels() {
   return {
@@ -103,6 +104,7 @@ function ensureDashboardBindings() {
   bindPrivacyToggle();
   bindAiInsightsButton();
   bindKpiCardsNavigation();
+  bindFinancialExportBar();
   window.addEventListener('theme-changed', updateChartsTheme);
   window.addEventListener('lang-changed', () => {
     if (_lastStats) renderKPIs(_lastStats);
@@ -144,6 +146,49 @@ export async function initAnalytics() {
   });
 }
 
+function bindFinancialExportBar() {
+  const periodSel = document.getElementById('export-period-type');
+  const customWrap = document.getElementById('export-custom-dates');
+  const startInp = document.getElementById('export-start-date');
+  const endInp = document.getElementById('export-end-date');
+  const btn = document.getElementById('btn-export-financial-csv');
+
+  const today = new Date().toISOString().split('T')[0];
+  if (startInp && !startInp.value) startInp.value = `${today.slice(0, 7)}-01`;
+  if (endInp && !endInp.value) endInp.value = today;
+
+  periodSel?.addEventListener('change', () => {
+    customWrap?.classList.toggle('hidden', periodSel.value !== 'custom');
+  });
+
+  btn?.addEventListener('click', async () => {
+    if (!isAdmin() || btn.disabled) return;
+    btn.disabled = true;
+    const labelSpan = btn.querySelector('[data-i18n]');
+    const origText = labelSpan?.textContent || '';
+    if (labelSpan) labelSpan.textContent = t('exporting_report');
+    try {
+      const res = unwrapIpc(await window.gymAPI.exportFinancialReport({
+        periodType: periodSel?.value || 'month',
+        startDate: startInp?.value || '',
+        endDate: endInp?.value || '',
+        lang: getLang(),
+      }), null);
+      if (res?.canceled) return;
+      if (res?.exported) {
+        showToast('success', t('toast_saved'), t('msg_export_financial_ok'));
+      } else {
+        showToast('error', t('toast_error'), t('toast_error'));
+      }
+    } catch {
+      showToast('error', t('toast_error'), t('toast_error'));
+    } finally {
+      btn.disabled = false;
+      if (labelSpan) labelSpan.textContent = origText;
+    }
+  });
+}
+
 function bindKpiCardsNavigation() {
   document.querySelectorAll('.stat-clickable[data-kpi-nav]').forEach((card) => {
     const go = () => {
@@ -174,19 +219,16 @@ export async function refreshDashboard() {
   if (!window.gymAPI) return;
 
   try {
-    const [statsRes, alertRes, todayRes, widgetsRes] = await Promise.all([
+    const [statsRes, alertRes, todayRes] = await Promise.all([
       window.gymAPI.getDashboardStats(),
       window.gymAPI.getExpiringAlerts(),
       window.gymAPI.getTodayAttendance(),
-      window.gymAPI.getOverviewWidgets(),
     ]);
 
     _lastStats = unwrapIpc(statsRes, {});
     const alerts = unwrapIpc(alertRes, []);
-    const widgets = unwrapIpc(widgetsRes, {});
     renderKPIs(_lastStats);
     renderExpirationAlerts(alerts);
-    renderExtraDashboardWidgets(alerts.length === 0, widgets);
     renderRecentCheckins(unwrapIpc(todayRes, []));
   } catch (err) {
     console.error('Failed to refresh dashboard:', err);
@@ -194,12 +236,7 @@ export async function refreshDashboard() {
   }
 }
 
-function renderExtraDashboardWidgets(show, widgets) {
-  const alertsPanel = document.getElementById('panel-alerts');
-  const extraWrap   = document.getElementById('dash-extra-widgets');
-  if (alertsPanel) alertsPanel.classList.toggle('is-compact', show);
-  if (extraWrap) extraWrap.classList.toggle('hidden', !show);
-  if (!show) return;
+function renderAnalyticsWidgets(widgets = {}) {
 
   const fillMini = (id, items, mapFn) => {
     const el = document.getElementById(id);
@@ -290,6 +327,7 @@ export async function refreshAnalytics() {
     renderGoalsChart(unwrapIpc(goalRes, []));
     renderPeakHoursChart(unwrapIpc(peakRes, []));
     renderWeeklyAttendanceChart(widgets.weeklyAttendance || []);
+    renderAnalyticsWidgets(widgets);
   } catch (err) {
     console.error('Failed to refresh analytics:', err);
     showToast('error', t('toast_error'), t('toast_error'));
@@ -329,8 +367,8 @@ function renderRecentCheckins(rows) {
         ${renderAvatarHtml(r.full_name, r.photo_path, `avatar-${color}`)}
         <span class="dash-recent-name" title="${escAttr(r.full_name)}">${escHtml(r.full_name)}</span>
         <span class="mono dash-recent-time num-ltr">${time}</span>
-        ${r.is_override === 1 ? `<span class="recent-flag-icon" title="${escAttr(t('badge_override'))}">⚡</span>` : ''}
-        ${dupSet.has(r.id) ? `<span class="recent-flag-icon" title="${escAttr(t('dash_dup_warn'))}">⚠️</span>` : ''}
+        ${r.is_override === 1 ? `<span class="recent-flag-icon flag-override" title="${escAttr(t('badge_override'))}">${svgIcon('zap', 14)}</span>` : ''}
+        ${dupSet.has(r.id) ? `<span class="recent-flag-icon flag-dup" title="${escAttr(t('dash_dup_warn'))}">${svgIcon('alert-triangle', 14)}</span>` : ''}
       </div>
     `;
   }).join('');
@@ -340,7 +378,7 @@ function renderRecentCheckins(rows) {
 function updatePrivacyEyeUi() {
   const btn = document.getElementById('btn-privacy-eye');
   if (btn) {
-    btn.textContent = _privacyMasked ? '🙈' : '👁️';
+    btn.innerHTML = svgIcon(_privacyMasked ? 'eye-off' : 'eye', 14);
     btn.classList.toggle('active', _privacyMasked);
   }
 }
@@ -716,7 +754,7 @@ function renderExpirationAlerts(alerts) {
   if (!alerts.length) {
     listEl.innerHTML = `
       <div class="alerts-empty">
-        <span class="alerts-empty-icon">✅</span>
+        <span class="alerts-empty-icon">${svgIcon('check-circle', 28)}</span>
         <p>${t('alerts_empty')}</p>
       </div>
     `;

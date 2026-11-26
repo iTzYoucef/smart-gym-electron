@@ -4,6 +4,7 @@ import { openModal, closeModal, showToast, confirmDialog, renderAvatarHtml, unwr
 import { processCheckin } from './attendance.js';
 import { isAdmin } from './auth.js';
 import { t, getLang } from './i18n.js';
+import { svgIcon } from './icons.js';
 
 function getGoalsMap() {
   return {
@@ -69,8 +70,12 @@ function renderMembers(members) {
 
   const GOALS = getGoalsMap();
   const GENDERS = getGendersMap();
+  const sessionTrackingOn = window.__gymSettings?.enable_session_tracking === '1';
   members.forEach((m) => {
     const statusInfo = subStatusBadge(m.subscription_status, m.days_remaining);
+    const sessionsPill = (sessionTrackingOn && m.sub_sessions_total !== null && m.sub_sessions_total !== undefined && m.subscription_status !== 'none')
+      ? `<div style="margin-top:4px;"><span class="badge badge-sessions ${Number(m.sub_sessions_remaining || 0) <= 0 ? 'sessions-zero' : ''}">${t('sessions_remaining_pill', { rem: m.sub_sessions_remaining ?? 0, total: m.sub_sessions_total })}</span></div>`
+      : '';
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td>
@@ -86,7 +91,7 @@ function renderMembers(members) {
       <td>${m.phone ? escHtml(m.phone) : '<span class="text-muted">—</span>'}</td>
       <td>${GENDERS[m.gender] || '<span class="text-muted">—</span>'}</td>
       <td>${GOALS[m.goal] || '<span class="text-muted">—</span>'}</td>
-      <td>${statusInfo}</td>
+      <td>${statusInfo}${sessionsPill}</td>
       <td>
         <div class="row-actions">
           <button class="glass-btn glass-btn-xs btn-manual-checkin-row" data-barcode="${esc(m.barcode)}" title="${t('btn_manual_checkin_row')}">
@@ -247,7 +252,7 @@ export function openMemberModal(member = null) {
       <div id="member-webcam-box" class="webcam-box hidden">
         <video id="member-webcam-video" autoplay playsinline muted></video>
         <div class="webcam-controls">
-          <button type="button" class="glass-btn glass-btn-primary" id="btn-capture-frame">${t('btn_capture_frame')}</button>
+          <button type="button" class="glass-btn glass-btn-primary" id="btn-capture-frame">${svgIcon('camera', 14)} ${t('btn_capture_frame')}</button>
           <button type="button" class="glass-btn" id="btn-cancel-webcam">${t('btn_cancel_webcam')}</button>
         </div>
       </div>
@@ -446,7 +451,7 @@ export function openMemberModal(member = null) {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 function subStatusBadge(status, days) {
-  if (status === 'frozen')   return `<span class="badge badge-frozen">${t('status_frozen')}</span>`;
+  if (status === 'frozen')   return `<span class="badge badge-frozen">${svgIcon('snowflake', 12)} ${t('status_frozen')}</span>`;
   if (status === 'active')   return `<span class="badge badge-active">${t('status_active_days', { days })}</span>`;
   if (status === 'expiring') return `<span class="badge badge-warning">${t('status_expiring_days', { days })}</span>`;
   if (status === 'expired')  return `<span class="badge badge-expired">${t('status_expired')}</span>`;
@@ -505,7 +510,7 @@ export async function openMemberDetailsModal(member) {
         <div class="panel-header" style="margin-bottom:8px;">
           <h4 class="panel-title">${t('progress_title')}</h4>
           <button type="button" class="glass-btn glass-btn-xs glass-btn-ai" id="btn-ai-adjust-plan">
-            ✨ AI Adjust Plan
+            ${svgIcon('sparkles', 13)} AI Adjust Plan
           </button>
         </div>
 
@@ -655,7 +660,7 @@ export async function openMemberDetailsModal(member) {
       }
     } finally {
       btn.disabled = false;
-      btn.textContent = '✨ AI Adjust Plan';
+      btn.innerHTML = `${svgIcon('sparkles', 13)} AI Adjust Plan`;
     }
   });
 }

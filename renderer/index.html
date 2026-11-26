@@ -140,15 +140,16 @@
             <span class="clock-time" id="live-time">00:00</span>
             <span class="clock-date" id="live-date">—</span>
           </div>
-          <button class="glass-btn glass-btn-daypass" id="btn-day-pass" data-i18n="btn_day_pass" title="دفع حصة واحدة وفتح البوابة" type="button">
-            🎟️ دفع حصة واحدة وفتح البوابة
+          <button class="glass-btn glass-btn-daypass" id="btn-day-pass" title="دفع حصة واحدة وفتح البوابة" type="button">
+            <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></svg>
+            <span data-i18n="btn_day_pass">دفع حصة واحدة وفتح البوابة</span>
           </button>
           <div class="topbar-toggles-group" role="group" aria-label="اللغة والمظهر">
             <button class="glass-btn glass-btn-theme glass-btn-lang" id="btn-lang-toggle" title="تغيير اللغة / Switch Language" type="button" aria-label="تغيير اللغة">
               <span class="lang-opt active">عربي</span><span class="lang-sep">|</span><span class="lang-opt">EN</span>
             </button>
             <button class="glass-btn glass-btn-theme" id="btn-theme-toggle" title="تبديل المظهر (داكن / فاتح)" type="button" aria-label="تبديل المظهر">
-              <span id="theme-toggle-icon">☀️</span>
+              <span id="theme-toggle-icon"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span>
               <span id="theme-toggle-label">فاتح</span>
             </button>
           </div>
@@ -189,15 +190,21 @@
               <div class="stat-body">
                 <div class="stat-label-row">
                   <span class="stat-label" data-i18n="kpi_monthly_rev">إيرادات الشهر (الإجمالي)</span>
-                  <button type="button" class="privacy-eye-btn" id="btn-privacy-eye" title="إخفاء / إظهار المداخيل" aria-label="إخفاء أو إظهار المداخيل">👁️</button>
+                  <button type="button" class="privacy-eye-btn" id="btn-privacy-eye" title="إخفاء / إظهار المداخيل" aria-label="إخفاء أو إظهار المداخيل"><svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+                  <span class="stat-trend stat-trend-inline up" data-i18n="kpi_current_month">الشهر الحالي</span>
                 </div>
                 <strong class="stat-value stat-value-sm num-ltr" id="stat-revenue">0 DZD</strong>
                 <div class="stat-breakdown">
-                  <span><span data-i18n="kpi_subs_rev">الاشتراكات:</span> <strong class="num-ltr" id="stat-revenue-subs">0 DZD</strong></span>
-                  <span><span data-i18n="kpi_pos_rev">بيع المنتجات:</span> <strong class="num-ltr" id="stat-revenue-pos">0 DZD</strong></span>
+                  <div class="stat-breakdown-row">
+                    <span class="stat-breakdown-label"><span class="breakdown-dot dot-subs"></span><span data-i18n="kpi_subs_rev">الاشتراكات:</span></span>
+                    <strong class="num-ltr" id="stat-revenue-subs">0 DZD</strong>
+                  </div>
+                  <div class="stat-breakdown-row">
+                    <span class="stat-breakdown-label"><span class="breakdown-dot dot-pos"></span><span data-i18n="kpi_pos_rev">بيع المنتجات:</span></span>
+                    <strong class="num-ltr" id="stat-revenue-pos">0 DZD</strong>
+                  </div>
                 </div>
               </div>
-              <div class="stat-trend up" data-i18n="kpi_current_month">الشهر الحالي</div>
             </article>
             <article class="glass-card stat-card stat-blue stat-clickable" data-kpi-nav="attendance" tabindex="0" role="button">
               <div class="stat-icon-wrap"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></div>
@@ -226,24 +233,6 @@
                   <span class="today-count-badge badge-alert-count" id="expiry-alerts-count">0 تنبيه</span>
                 </div>
                 <div id="expiry-alerts-list" class="alerts-list"></div>
-              </div>
-
-              <!-- Extra Widgets shown when alerts are empty -->
-              <div id="dash-extra-widgets" class="dash-extra-widgets hidden">
-                <div class="dash-mini-grid">
-                  <div class="glass-panel dash-widget-card hidden" id="dash-widget-tx" data-admin-only="true">
-                    <div class="panel-header"><h3 class="panel-title" data-i18n="dash_recent_tx">آخر المعاملات</h3></div>
-                    <div id="dash-tx-list" class="dash-mini-list"></div>
-                  </div>
-                  <div class="glass-panel dash-widget-card">
-                    <div class="panel-header"><h3 class="panel-title" data-i18n="dash_recent_exp">منتهية حديثاً</h3></div>
-                    <div id="dash-exp-list" class="dash-mini-list"></div>
-                  </div>
-                  <div class="glass-panel dash-widget-card">
-                    <div class="panel-header"><h3 class="panel-title" data-i18n="dash_absent_members">غائبون (+7 أيام)</h3></div>
-                    <div id="dash-absent-list" class="dash-mini-list"></div>
-                  </div>
-                </div>
               </div>
             </div>
 
@@ -283,6 +272,30 @@
 
         <!-- ─── ANALYTICS ─── -->
         <section class="view-container hidden" id="view-analytics">
+          <!-- Admin-Only Accounting Export Bar -->
+          <div class="glass-panel analytics-export-bar hidden" id="analytics-export-bar" data-admin-only="true">
+            <div class="export-bar-title">
+              <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+              <span data-i18n="export_bar_title">التصدير المحاسبي (Excel / CSV)</span>
+            </div>
+            <div class="export-bar-controls">
+              <select class="glass-field export-period-select" id="export-period-type" aria-label="Report Period">
+                <option value="month" data-i18n="export_period_month">هذا الشهر</option>
+                <option value="all" data-i18n="export_period_all">كل الفترات</option>
+                <option value="custom" data-i18n="export_period_custom">فترة مخصصة</option>
+              </select>
+              <div class="export-custom-dates hidden" id="export-custom-dates">
+                <input class="glass-field" type="date" id="export-start-date" aria-label="Start Date" />
+                <span class="text-muted">→</span>
+                <input class="glass-field" type="date" id="export-end-date" aria-label="End Date" />
+              </div>
+              <button type="button" class="glass-btn glass-btn-primary" id="btn-export-financial-csv">
+                <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span data-i18n="btn_export_financial_csv">تصدير كشف محاسبي (CSV)</span>
+              </button>
+            </div>
+          </div>
+
           <!-- Charts Row -->
           <div class="charts-grid">
             <div class="glass-panel chart-panel hidden" id="panel-revenue-chart" data-admin-only="true">
@@ -330,12 +343,31 @@
             </div>
           </div>
 
+          <!-- Operational Summary Widgets (Recent Transactions, Recently Expired, Absent Members) -->
+          <div id="dash-extra-widgets" class="dash-extra-widgets" style="margin-top: 14px;">
+            <div class="dash-mini-grid">
+              <div class="glass-panel dash-widget-card hidden" id="dash-widget-tx" data-admin-only="true">
+                <div class="panel-header"><h3 class="panel-title" data-i18n="dash_recent_tx">آخر المعاملات</h3></div>
+                <div id="dash-tx-list" class="dash-mini-list"></div>
+              </div>
+              <div class="glass-panel dash-widget-card">
+                <div class="panel-header"><h3 class="panel-title" data-i18n="dash_recent_exp">منتهية حديثاً</h3></div>
+                <div id="dash-exp-list" class="dash-mini-list"></div>
+              </div>
+              <div class="glass-panel dash-widget-card">
+                <div class="panel-header"><h3 class="panel-title" data-i18n="dash_absent_members">غائبون (+7 أيام)</h3></div>
+                <div id="dash-absent-list" class="dash-mini-list"></div>
+              </div>
+            </div>
+          </div>
+
           <!-- AI Business Advisor Row (Admin Only) -->
           <div class="glass-panel chart-panel ai-advisor-panel hidden" id="panel-ai-advisor" data-admin-only="true" style="margin-top: 14px;">
             <div class="panel-header">
               <h3 class="panel-title" data-i18n="ai_advisor_title">مستشار الذكاء الاصطناعي للإدارة</h3>
-              <button type="button" class="glass-btn glass-btn-xs glass-btn-ai" id="btn-ai-insights" data-i18n="ai_advisor_btn">
-                ✨ تحليل ذكي لأداء الصالة
+              <button type="button" class="glass-btn glass-btn-xs glass-btn-ai" id="btn-ai-insights">
+                <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/></svg>
+                <span data-i18n="ai_advisor_btn">تحليل ذكي لأداء الصالة</span>
               </button>
             </div>
             <div id="ai-insights-body" class="ai-insights-body">
@@ -377,7 +409,7 @@
               <tbody id="members-tbody"></tbody>
             </table>
             <div id="members-empty" class="empty-state hidden">
-              <div class="empty-icon">👥</div>
+              <div class="empty-icon"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
               <h4 data-i18n="members_empty_title">لا يوجد أعضاء</h4>
               <p data-i18n="members_empty_sub">ابدأ بإضافة أول عضو في النادي</p>
             </div>
@@ -417,7 +449,7 @@
               <tbody id="subs-tbody"></tbody>
             </table>
             <div id="subs-empty" class="empty-state hidden">
-              <div class="empty-icon">💳</div>
+              <div class="empty-icon"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg></div>
               <h4 data-i18n="subs_empty_title">لا توجد اشتراكات</h4>
               <p data-i18n="subs_empty_sub">أضف اشتراكاً جديداً لأحد الأعضاء</p>
             </div>
@@ -499,8 +531,9 @@
                     <span data-i18n="pos_total">الإجمالي</span>
                     <strong class="mono" id="pos-cart-total">0 DZD</strong>
                   </div>
-                  <button type="button" class="glass-btn glass-btn-primary pos-checkout-btn" id="btn-pos-checkout" data-i18n="btn_checkout" disabled>
-                    إتمام البيع ✓
+                  <button type="button" class="glass-btn glass-btn-primary pos-checkout-btn" id="btn-pos-checkout" disabled>
+                    <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span data-i18n="btn_checkout">إتمام البيع</span>
                   </button>
                 </div>
               </div>
@@ -593,8 +626,9 @@
                   <textarea class="glass-field ai-textarea" name="injuries" id="ai-injuries" rows="2" data-i18n-placeholder="ai_injuries_ph" placeholder="مثال: ألم خفيف في أسفل الظهر، حساسية من اللاكتوز..."></textarea>
                 </div>
 
-                <button class="glass-btn glass-btn-ai-cta ai-submit-btn" id="btn-generate-ai" data-i18n="btn_generate_ai" type="submit">
-                  ✨ توليد الخطة بالذكاء الاصطناعي
+                <button class="glass-btn glass-btn-ai-cta ai-submit-btn" id="btn-generate-ai" type="submit">
+                  <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/></svg>
+                  <span data-i18n="btn_generate_ai">توليد الخطة بالذكاء الاصطناعي</span>
                 </button>
               </form>
 
@@ -618,7 +652,7 @@
 
               <div id="ai-plan-output" class="ai-plan-output">
                 <div class="glass-panel placeholder-view">
-                  <div class="placeholder-icon">🤖</div>
+                  <div class="placeholder-icon"><svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" y1="16" x2="8" y2="16.01"/><line x1="16" y1="16" x2="16" y2="16.01"/></svg></div>
                   <h3 data-i18n="ai_placeholder_title">المدرب الذكي — Gemini 2.5 Flash</h3>
                   <p data-i18n="ai_placeholder_sub">اختر عضواً واضبط تفضيلات التمرين والتغذية لتوليد خطة احترافية متكاملة وحفظها تلقائياً.</p>
                 </div>
@@ -633,8 +667,9 @@
             <button class="glass-btn glass-btn-primary" id="btn-open-add-coach" data-i18n="btn_add_coach" type="button">
               + إضافة حساب كوتش
             </button>
-            <button class="glass-btn" id="btn-change-admin-pw" data-i18n="btn_change_admin_pw" type="button">
-              🔑 تغيير كلمة مرور المدير
+            <button class="glass-btn" id="btn-change-admin-pw" type="button">
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+              <span data-i18n="btn_change_admin_pw">تغيير كلمة مرور المدير</span>
             </button>
           </div>
           <div class="glass-panel panel-no-pad">
@@ -692,7 +727,7 @@
               <tbody id="audit-tbody"></tbody>
             </table>
             <div id="audit-empty" class="empty-state hidden">
-              <div class="empty-icon">📋</div>
+              <div class="empty-icon"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg></div>
               <p data-i18n="audit_empty">لا توجد سجلات نشاط مطابقة للفلاتر الحالية</p>
             </div>
           </div>
@@ -785,6 +820,48 @@
                     <span data-i18n="set_voice_greeting">تفعيل الترحيب الصوتي عند الدخول</span>
                   </label>
                 </div>
+                <div class="form-group form-col-2">
+                  <label class="ios-switch-row" for="set-enable-sessions">
+                    <span class="ios-switch-label" data-i18n="set_enable_sessions">تفعيل نظام الحصص المحددة للاشتراك</span>
+                    <span class="ios-switch">
+                      <input type="checkbox" id="set-enable-sessions" />
+                      <span class="ios-switch-slider"></span>
+                    </span>
+                  </label>
+                </div>
+                <div class="form-group form-col-2 hidden" id="set-session-packages-wrap">
+                  <div class="session-packages-card">
+                    <div class="session-packages-head">
+                      <span class="form-label" data-i18n="set_session_packages_title">باقات الحصص الافتراضية والأسعار</span>
+                    </div>
+                    <div class="session-pkg-grid">
+                      <div class="session-pkg-row">
+                        <input class="glass-field mono" type="number" min="1" max="365" id="set-pkg-s1" value="12" aria-label="Plan 1 Sessions" />
+                        <span class="session-pkg-sep" data-i18n="set_pkg_sessions">الحصص</span>
+                        <input class="glass-field mono" type="number" min="0" step="10" id="set-pkg-p1" value="1500" aria-label="Plan 1 Price" />
+                        <span class="session-pkg-unit">DZD</span>
+                      </div>
+                      <div class="session-pkg-row">
+                        <input class="glass-field mono" type="number" min="1" max="365" id="set-pkg-s2" value="16" aria-label="Plan 2 Sessions" />
+                        <span class="session-pkg-sep" data-i18n="set_pkg_sessions">الحصص</span>
+                        <input class="glass-field mono" type="number" min="0" step="10" id="set-pkg-p2" value="2000" aria-label="Plan 2 Price" />
+                        <span class="session-pkg-unit">DZD</span>
+                      </div>
+                      <div class="session-pkg-row">
+                        <input class="glass-field mono" type="number" min="1" max="365" id="set-pkg-s3" value="30" aria-label="Plan 3 Sessions" />
+                        <span class="session-pkg-sep" data-i18n="set_pkg_sessions">الحصص</span>
+                        <input class="glass-field mono" type="number" min="0" step="10" id="set-pkg-p3" value="2500" aria-label="Plan 3 Price" />
+                        <span class="session-pkg-unit">DZD</span>
+                      </div>
+                      <div class="session-pkg-row">
+                        <span class="glass-field session-pkg-fixed" data-i18n="lbl_unlimited_short">مفتوح</span>
+                        <span class="session-pkg-sep" data-i18n="set_pkg_sessions">الحصص</span>
+                        <input class="glass-field mono" type="number" min="0" step="10" id="set-pkg-pu" value="3000" aria-label="Unlimited Price" />
+                        <span class="session-pkg-unit">DZD</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
               <div class="settings-card-footer">
                 <button type="submit" class="glass-btn glass-btn-primary" data-i18n="set_save_branding">حفظ الهوية والقواعد</button>
@@ -801,7 +878,7 @@
                   <label class="form-label" data-i18n="lbl_gemini_key">مفتاح Google Gemini API</label>
                   <div class="pw-input-wrap">
                     <input class="glass-field mono" type="password" id="set-gemini-key" name="gemini_api_key" placeholder="AIzaSy..." />
-                    <button type="button" class="pw-eye-btn" id="btn-set-toggle-key">👁️</button>
+                    <button type="button" class="pw-eye-btn" id="btn-set-toggle-key" aria-label="Show/Hide API Key"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>
                   </div>
                 </div>
                 <div class="form-group">
@@ -818,7 +895,7 @@
               </div>
               <div class="settings-card-footer">
                 <button type="submit" class="glass-btn glass-btn-primary" data-i18n="set_save_integrations">حفظ إعدادات الربط</button>
-                <button type="button" class="glass-btn glass-btn-ai" id="btn-set-test-gate" data-i18n="set_test_gate">اختبار فتح البوابة 🔓</button>
+                <button type="button" class="glass-btn glass-btn-ai" id="btn-set-test-gate"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg><span data-i18n="set_test_gate">اختبار فتح البوابة</span></button>
               </div>
             </form>
 
@@ -885,7 +962,7 @@
           <label class="form-label" data-i18n="login_password">كلمة المرور</label>
           <div class="pw-input-wrap">
             <input class="glass-field" type="password" id="login-password" name="password" placeholder="••••••" required />
-            <button type="button" class="pw-eye-btn" id="btn-toggle-pw" aria-label="إظهار أو إخفاء كلمة المرور">👁️</button>
+            <button type="button" class="pw-eye-btn" id="btn-toggle-pw" aria-label="إظهار أو إخفاء كلمة المرور"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>
           </div>
         </div>
         <div id="login-error" class="login-error hidden"></div>

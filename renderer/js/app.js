@@ -11,6 +11,7 @@ import { initAuth, initTeamView } from './auth.js';
 import { initAuditView } from './audit.js';
 import { initSettings, hydrateSettingsFromServer, hydratePublicBranding, applySavedVisualPrefs } from './settings.js';
 import { t, applyStaticTranslations, toggleLang, getLang } from './i18n.js';
+import { svgIcon } from './icons.js';
 
 // ═══════════════════════════════════════════════════════════
 // VIEW METADATA
@@ -302,7 +303,7 @@ export function applyTheme(theme) {
 
   const iconEl  = document.getElementById('theme-toggle-icon');
   const labelEl = document.getElementById('theme-toggle-label');
-  if (iconEl)  iconEl.textContent  = next === 'light' ? '🌙' : '☀️';
+  if (iconEl)  iconEl.innerHTML    = next === 'light' ? svgIcon('moon', 15) : svgIcon('sun', 15);
   if (labelEl) labelEl.textContent = next === 'light' ? t('theme_dark') : t('theme_light');
 
   window.dispatchEvent(new CustomEvent('theme-changed', { detail: { theme: next } }));

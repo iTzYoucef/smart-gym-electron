@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('gymAPI', {
   getPeakHours:        ()     => ipcRenderer.invoke('dashboard:get-peak-hours'),
   getAiInsights:       (lang) => ipcRenderer.invoke('dashboard:get-ai-insights', lang),
   getOverviewWidgets:  ()     => ipcRenderer.invoke('dashboard:get-overview-widgets'),
+  exportFinancialReport: (params) => ipcRenderer.invoke('analytics:exportFinancialReport', params),
 
   // ── Backup & Clipboard ─────────────────────────
   exportBackup:    ()     => ipcRenderer.invoke('backup:export'),

@@ -4,6 +4,7 @@
 import { showToast, confirmDialog, unwrapIpc, applyTheme, getSavedTheme } from './app.js';
 import { isAdmin } from './auth.js';
 import { t, setLang, getLang } from './i18n.js';
+import { svgIcon } from './icons.js';
 
 let _bound = false;
 let _pendingLogoDataUrl = null;
@@ -127,6 +128,36 @@ function populateSettingsForm(data) {
   const voiceEl = document.getElementById('set-voice-enabled');
   if (voiceEl) voiceEl.checked = data.voice_enabled !== '0';
 
+const DEFAULT_SESSION_PACKAGES = [
+  { sessions: 12, price: 1500 },
+  { sessions: 16, price: 2000 },
+  { sessions: 30, price: 2500 },
+  { sessions: null, price: 3000 },
+];
+
+function parseSessionPackages(raw) {
+  try {
+    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (Array.isArray(arr) && arr.length >= 4) return arr;
+  } catch {}
+  return DEFAULT_SESSION_PACKAGES;
+}
+
+  const sessToggle = document.getElementById('set-enable-sessions');
+  const sessWrap   = document.getElementById('set-session-packages-wrap');
+  const sessOn     = data.enable_session_tracking === '1';
+  if (sessToggle) sessToggle.checked = sessOn;
+  if (sessWrap)   sessWrap.classList.toggle('hidden', !sessOn);
+
+  const pkgs = parseSessionPackages(data.session_packages);
+  setVal('set-pkg-s1', pkgs[0]?.sessions ?? 12);
+  setVal('set-pkg-p1', pkgs[0]?.price ?? 1500);
+  setVal('set-pkg-s2', pkgs[1]?.sessions ?? 16);
+  setVal('set-pkg-p2', pkgs[1]?.price ?? 2000);
+  setVal('set-pkg-s3', pkgs[2]?.sessions ?? 30);
+  setVal('set-pkg-p3', pkgs[2]?.price ?? 2500);
+  setVal('set-pkg-pu', pkgs[3]?.price ?? 3000);
+
   _pendingLogoDataUrl = data.gym_logo || '';
   renderLogoPreview(_pendingLogoDataUrl);
 }
@@ -219,9 +250,23 @@ function bindSettingsEvents() {
     renderLogoPreview('');
   });
 
+  document.getElementById('set-enable-sessions')?.addEventListener('change', (e) => {
+    document.getElementById('set-session-packages-wrap')?.classList.toggle('hidden', !e.target.checked);
+  });
+
   // Section B: Branding & Access Rules Save
   document.getElementById('settings-branding-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const numVal = (id, fb) => {
+      const n = parseInt(document.getElementById(id)?.value, 10);
+      return Number.isFinite(n) && n >= 0 ? n : fb;
+    };
+    const packages = [
+      { sessions: Math.max(1, numVal('set-pkg-s1', 12)), price: numVal('set-pkg-p1', 1500) },
+      { sessions: Math.max(1, numVal('set-pkg-s2', 16)), price: numVal('set-pkg-p2', 2000) },
+      { sessions: Math.max(1, numVal('set-pkg-s3', 30)), price: numVal('set-pkg-p3', 2500) },
+      { sessions: null, price: numVal('set-pkg-pu', 3000) },
+    ];
     const patch = {
       gym_name: document.getElementById('set-gym-name')?.value.trim() || 'Smart Gym',
       gym_phone: document.getElementById('set-gym-phone')?.value.trim() || '',
@@ -230,6 +275,9 @@ function bindSettingsEvents() {
       day_pass_price: document.getElementById('set-daypass-price')?.value || '200',
       cooldown_hours: document.getElementById('set-cooldown-hours')?.value || '24',
       voice_enabled: document.getElementById('set-voice-enabled')?.checked ? '1' : '0',
+      enable_session_tracking: document.getElementById('set-enable-sessions')?.checked ? '1' : '0',
+      default_monthly_sessions: String(packages[0].sessions),
+      session_packages: JSON.stringify(packages),
     };
     try {
       const res = await window.gymAPI.saveSettingsBatch(patch);
@@ -245,9 +293,13 @@ function bindSettingsEvents() {
   });
 
   // Section C: Integrations & Hardware
-  document.getElementById('btn-set-toggle-key')?.addEventListener('click', () => {
+  document.getElementById('btn-set-toggle-key')?.addEventListener('click', (e) => {
     const inp = document.getElementById('set-gemini-key');
-    if (inp) inp.type = inp.type === 'password' ? 'text' : 'password';
+    if (inp) {
+      const isPw = inp.type === 'password';
+      inp.type = isPw ? 'text' : 'password';
+      e.currentTarget.innerHTML = svgIcon(isPw ? 'eye-off' : 'eye', 15);
+    }
   });
 
   document.getElementById('btn-set-refresh-ports')?.addEventListener('click', async () => {
@@ -279,9 +331,9 @@ function bindSettingsEvents() {
     try {
       const res = await window.gymAPI.testDoorUnlock();
       if (res?.hardware) {
-        showToast('success', 'Door Unlocked 🔓', t('msg_hw_door_sent', { port: res.port }));
+        showToast('success', 'Door Unlocked', t('msg_hw_door_sent', { port: res.port }));
       } else {
-        showToast('success', 'Door Unlocked (Simulation) 🔓', t('msg_hw_door_sim'));
+        showToast('success', 'Door Unlocked (Simulation)', t('msg_hw_door_sim'));
       }
     } catch {
       showToast('error', t('toast_error'), t('toast_error'));

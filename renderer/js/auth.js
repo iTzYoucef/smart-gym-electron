@@ -3,6 +3,7 @@
 
 import { openModal, closeModal, showToast, confirmDialog, unwrapIpc } from './app.js';
 import { t } from './i18n.js';
+import { svgIcon } from './icons.js';
 
 let _currentUser = null;
 let _authBound = false;
@@ -65,7 +66,7 @@ export function initAuth(onAuthenticated) {
     if (!pwInp) return;
     const isPw = pwInp.type === 'password';
     pwInp.type = isPw ? 'text' : 'password';
-    eyeBtn.textContent = isPw ? '🙈' : '👁️';
+    eyeBtn.innerHTML = svgIcon(isPw ? 'eye-off' : 'eye', 15);
   });
 
   form?.addEventListener('submit', async (e) => {

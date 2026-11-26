@@ -4,6 +4,7 @@
 import { openModal, closeModal, showToast, renderAvatarHtml, unwrapIpc } from './app.js';
 import { isAdmin } from './auth.js';
 import { t, getDateLocale, translatePlanName } from './i18n.js';
+import { svgIcon } from './icons.js';
 
 let _logRefreshTimer = null;
 let _inputsBound     = false;
@@ -78,6 +79,9 @@ export async function processCheckin(barcode, options = {}) {
   } else if (result.error === 'cooldown') {
     playAlertBeep();
     showCheckinCooldownWarning(result);
+  } else if (result.error === 'no_sessions') {
+    playAlertBeep();
+    showCheckinNoSessionsWarning(result);
   } else {
     playAlertBeep();
     showCheckinError(result.error, result.member);
@@ -97,8 +101,8 @@ function showCheckinSuccess(member, days, sub, door = null, isOverride = false) 
   speakEnglish(greetingText);
 
   const doorBadgeHtml = door?.simulation
-    ? `<span class="door-unlocked-badge door-sim-mode">Door Unlocked 🔓 <small>${t('checkin_sim_label')}</small></span>`
-    : `<span class="door-unlocked-badge">Door Unlocked 🔓</span>`;
+    ? `<span class="door-unlocked-badge door-sim-mode">Door Unlocked ${svgIcon('unlock', 13)} <small>${t('checkin_sim_label')}</small></span>`
+    : `<span class="door-unlocked-badge">Door Unlocked ${svgIcon('unlock', 13)}</span>`;
 
   const amountDue = Number(sub.amount_due || 0);
   const debtHtml = amountDue > 0
@@ -106,6 +110,16 @@ function showCheckinSuccess(member, days, sub, door = null, isOverride = false) 
          <span class="badge badge-debt">${t('checkin_unpaid', { val: amountDue.toLocaleString('en-US') })}</span>
          ${isAdmin() ? `<button type="button" class="glass-btn glass-btn-xs btn-settle-debt" id="btn-checkin-settle-debt">${t('btn_settle_debt')}</button>` : ''}
        </div>`
+    : '';
+
+  const sessionTrackingOn = window.__gymSettings?.enable_session_tracking === '1';
+  const hasSessionLimit = sessionTrackingOn && sub.sessions_total !== null && sub.sessions_total !== undefined;
+  const remSessions = Number(sub.sessions_remaining ?? 0);
+  const sessionsPillHtml = hasSessionLimit
+    ? `<span class="badge badge-sessions ${remSessions <= 0 ? 'sessions-zero' : ''}">${t('sessions_remaining_pill', { rem: remSessions, total: sub.sessions_total })}</span>`
+    : '';
+  const exhaustedAlertHtml = hasSessionLimit && remSessions === 0
+    ? `<div class="checkin-debt-bar"><span class="badge badge-warning">${t('checkin_last_session_used')}</span></div>`
     : '';
 
   overlay.innerHTML = `
@@ -118,16 +132,18 @@ function showCheckinSuccess(member, days, sub, door = null, isOverride = false) 
       <h2 class="checkin-name">${escHtml(member.full_name)}</h2>
       <div class="checkin-badges-row">
         <span class="badge badge-active checkin-plan-badge">${escHtml(translatePlanName(sub.plan_name))}</span>
+        ${sessionsPillHtml}
         ${doorBadgeHtml}
         ${isOverride ? `<span class="badge badge-warning">${t('badge_override')}</span>` : ''}
       </div>
       ${debtHtml}
+      ${exhaustedAlertHtml}
       <div class="checkin-meta">
         <span class="checkin-time">${timeStr}</span>
         <span class="checkin-sep">·</span>
         <span class="checkin-days">${t('checkin_days_left', { days })}</span>
       </div>
-      <p class="checkin-label-success">${t('checkin_success_label')}</p>
+      <p class="checkin-label-success">${svgIcon('check', 14)} ${t('checkin_success_label')}</p>
     </div>
   `;
 
@@ -139,7 +155,7 @@ function showCheckinSuccess(member, days, sub, door = null, isOverride = false) 
       const res = await window.gymAPI.settleSubscriptionDebt(sub.id);
       if (res?.changes > 0) {
         const bar = document.getElementById('checkin-debt-bar');
-        if (bar) bar.innerHTML = `<span class="badge badge-active">${t('checkin_debt_cleared')}</span>`;
+        if (bar) bar.innerHTML = `<span class="badge badge-active">${svgIcon('check', 12)} ${t('checkin_debt_cleared')}</span>`;
         showToast('success', t('toast_success'), t('msg_debt_settled'));
       }
     } catch {
@@ -187,6 +203,45 @@ function showCheckinCooldownWarning(result) {
   showOverlay(overlay, 10000);
   document.getElementById('checkin-dismiss-btn')?.addEventListener('click', () => hideOverlay(overlay));
   document.getElementById('btn-checkin-override')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    await processCheckin(member.barcode, { override: true });
+  });
+}
+
+// ─── Amber/Red Warning Card (0 Sessions Remaining) ───────────────────────────
+function showCheckinNoSessionsWarning(result) {
+  const overlay = document.getElementById('checkin-overlay');
+  if (!overlay) return;
+
+  const member = result.member || {};
+  const sub    = result.subscription || {};
+  speakEnglish('No sessions remaining');
+
+  overlay.innerHTML = `
+    <div class="checkin-card checkin-warning" role="alert">
+      <div class="checkin-glow-bg warning-glow"></div>
+      <div class="checkin-welcome-avatar">
+        ${renderAvatarHtml(member.full_name, member.photo_path, 'avatar-amber', 'avatar-xl')}
+      </div>
+      <h2 class="checkin-name">${escHtml(member.full_name)}</h2>
+      <p class="checkin-warning-title">${t('err_no_sessions_body')}</p>
+      <div class="checkin-badges-row">
+        <span class="badge badge-active checkin-plan-badge">${escHtml(translatePlanName(sub.plan_name))}</span>
+        <span class="badge badge-sessions sessions-zero">${t('sessions_remaining_pill', { rem: 0, total: sub.sessions_total ?? 0 })}</span>
+      </div>
+      <div class="checkin-override-actions">
+        <button class="glass-btn glass-btn-warning" id="btn-checkin-override-sessions" type="button">
+          ${t('btn_override_sessions')}
+        </button>
+        <button class="glass-btn checkin-dismiss" id="checkin-dismiss-btn" type="button">${t('btn_close')}</button>
+      </div>
+    </div>
+  `;
+
+  showOverlay(overlay, 10000);
+  document.getElementById('checkin-dismiss-btn')?.addEventListener('click', () => hideOverlay(overlay));
+  document.getElementById('btn-checkin-override-sessions')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
     await processCheckin(member.barcode, { override: true });
@@ -409,7 +464,7 @@ export async function openHardwareSettingsModal() {
 
       <div class="modal-footer hw-modal-footer">
         <button type="button" class="glass-btn glass-btn-primary" id="btn-hw-save">${t('hw_save_port')}</button>
-        <button type="button" class="glass-btn glass-btn-ai" id="btn-hw-test">Test Door Unlock 🔓</button>
+        <button type="button" class="glass-btn glass-btn-ai" id="btn-hw-test">${svgIcon('unlock', 14)} Test Door Unlock</button>
         <button type="button" class="glass-btn" id="btn-hw-close">${t('btn_close')}</button>
       </div>
     </div>
@@ -447,9 +502,9 @@ export async function openHardwareSettingsModal() {
       const res = await window.gymAPI.testDoorUnlock();
       await refreshHardwareBadge();
       if (res?.hardware) {
-        showToast('success', 'Door Unlocked 🔓', t('msg_hw_door_sent', { port: res.port }));
+        showToast('success', 'Door Unlocked', t('msg_hw_door_sent', { port: res.port }));
       } else {
-        showToast('success', 'Door Unlocked (Simulation) 🔓', t('msg_hw_door_sim'));
+        showToast('success', 'Door Unlocked (Simulation)', t('msg_hw_door_sim'));
       }
     } catch {
       showToast('error', t('toast_error'), t('toast_error'));
@@ -475,7 +530,7 @@ export function openDayPassModal() {
       <div class="modal-footer">
         <button type="button" class="glass-btn" id="btn-cancel-day-pass">${t('btn_cancel')}</button>
         <button type="submit" class="glass-btn glass-btn-primary" id="btn-confirm-day-pass">
-          ${t('daypass_confirm_btn')}
+          ${svgIcon('unlock', 14)} ${t('daypass_confirm_btn')}
         </button>
       </div>
     </form>

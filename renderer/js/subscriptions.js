@@ -3,6 +3,7 @@
 import { openModal, closeModal, showToast, confirmDialog, renderAvatarHtml, unwrapIpc } from './app.js';
 import { isAdmin } from './auth.js';
 import { t, getLang, getDateLocale, translatePlanName } from './i18n.js';
+import { svgIcon } from './icons.js';
 
 function getPlans() {
   return [
@@ -98,7 +99,7 @@ function renderSubscriptions(subs) {
           ${s.status === 'active' ? (
             isFrozen
               ? `<button class="glass-btn glass-btn-xs glass-btn-primary btn-unfreeze-sub" data-id="${s.id}">${t('btn_unfreeze')}</button>`
-              : `<button class="glass-btn glass-btn-xs btn-freeze-sub" data-id="${s.id}">${t('btn_freeze')}</button>`
+              : `<button class="glass-btn glass-btn-xs btn-freeze-sub" data-id="${s.id}">${svgIcon('snowflake', 12)} ${t('btn_freeze')}</button>`
           ) : ''}
           ${hasDebt && isAdmin() ? `<button class="glass-btn glass-btn-xs btn-settle-debt" data-id="${s.id}">${t('btn_settle_debt')}</button>` : ''}
           <button class="glass-btn glass-btn-xs btn-renew-sub"
@@ -226,8 +227,53 @@ export async function openSubModal(preselectedMemberId = null) {
     `<option value="${p.key}">${p.label}${p.days ? ` (${p.days}${getLang() === 'en' ? 'd' : ' يوم'})` : ''}</option>`
   ).join('');
 
+  const DEFAULT_PACKAGES = [
+    { sessions: 12, price: 1500 },
+    { sessions: 16, price: 2000 },
+    { sessions: 30, price: 2500 },
+    { sessions: null, price: 3000 },
+  ];
+  let sessionPackages = DEFAULT_PACKAGES;
+  try {
+    const parsed = JSON.parse(window.__gymSettings?.session_packages || 'null');
+    if (Array.isArray(parsed) && parsed.length) sessionPackages = parsed;
+  } catch {}
+
+  const sessionTrackingOn = window.__gymSettings?.enable_session_tracking === '1';
+  const defaultSessions   = Math.max(1, parseInt(sessionPackages[0]?.sessions ?? window.__gymSettings?.default_monthly_sessions ?? '12', 10) || 12);
+  const presetsHtml = sessionTrackingOn
+    ? `
+      <div class="sub-presets-section">
+        <label class="form-label">${t('lbl_session_presets')}</label>
+        <div class="sub-presets-bar" id="sub-session-presets">
+          ${sessionPackages.map((pkg, idx) => {
+            const pFmt = Number(pkg.price || 0).toLocaleString('en-US');
+            const label = pkg.sessions === null || pkg.sessions === undefined
+              ? t('preset_unlimited_item', { p: pFmt })
+              : t('preset_sessions_item', { s: pkg.sessions, p: pFmt });
+            return `<button type="button" class="sub-preset-pill" data-pkg-idx="${idx}">${label}</button>`;
+          }).join('')}
+        </div>
+      </div>`
+    : '';
+  const sessionsFieldHtml = sessionTrackingOn
+    ? `
+        <div class="form-group">
+          <label class="form-label">${t('lbl_sessions_limit')}</label>
+          <input class="glass-field mono" type="number" name="sessions_total" id="sub-sessions-input"
+            min="1" max="365" value="${defaultSessions}" />
+        </div>
+        <div class="form-group sub-unlimited-wrap">
+          <label class="setting-toggle-row sub-unlimited-pill" for="sub-sessions-unlimited">
+            <input type="checkbox" id="sub-sessions-unlimited" name="sessions_unlimited" />
+            <span>${t('lbl_sessions_unlimited')}</span>
+          </label>
+        </div>`
+    : '';
+
   const html = `
     <form id="sub-form" class="modal-form" autocomplete="off" novalidate>
+      ${presetsHtml}
       <div class="form-grid-2">
         <div class="form-group form-col-2">
           <label class="form-label">${t('lbl_member')} <span class="req">*</span></label>
@@ -264,6 +310,7 @@ export async function openSubModal(preselectedMemberId = null) {
           <input class="glass-field" type="text" name="plan_name" id="plan-name-input"
             placeholder="${PLANS[0].label}" value="${PLANS[0].label}" />
         </div>
+        ${sessionsFieldHtml}
       </div>
       <div class="modal-footer">
         <button type="button" class="glass-btn" id="btn-cancel-sub">${t('btn_cancel')}</button>
@@ -295,10 +342,58 @@ export async function openSubModal(preselectedMemberId = null) {
     }
   });
 
+  const sessInp = document.getElementById('sub-sessions-input');
+  const unlimChk = document.getElementById('sub-sessions-unlimited');
+  const presetsBar = document.getElementById('sub-session-presets');
+  const clearPresetActive = () => {
+    presetsBar?.querySelectorAll('.sub-preset-pill').forEach((b) => b.classList.remove('active'));
+  };
+
+  presetsBar?.addEventListener('click', (e) => {
+    const pill = e.target.closest('.sub-preset-pill');
+    if (!pill) return;
+    const pkg = sessionPackages[Number(pill.dataset.pkgIdx)];
+    if (!pkg) return;
+
+    clearPresetActive();
+    pill.classList.add('active');
+
+    if (pkg.sessions === null || pkg.sessions === undefined) {
+      if (unlimChk) unlimChk.checked = true;
+      if (sessInp) sessInp.disabled = true;
+    } else {
+      if (unlimChk) unlimChk.checked = false;
+      if (sessInp) {
+        sessInp.disabled = false;
+        sessInp.value = String(pkg.sessions);
+      }
+    }
+    if (priceInp) {
+      priceInp.value = String(pkg.price ?? 0);
+      if (!paidEdited && paidInp) paidInp.value = priceInp.value;
+    }
+  });
+
+  sessInp?.addEventListener('input', clearPresetActive);
+  priceInp?.addEventListener('input', clearPresetActive);
+
+  unlimChk?.addEventListener('change', () => {
+    clearPresetActive();
+    if (!sessInp) return;
+    sessInp.disabled = unlimChk.checked;
+  });
+
   document.getElementById('sub-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd   = new FormData(e.target);
     const data = Object.fromEntries(fd.entries());
+    if (sessionTrackingOn) {
+      data.sessions_unlimited = Boolean(unlimChk?.checked);
+      data.sessions_total = data.sessions_unlimited ? null : Math.max(1, parseInt(data.sessions_total, 10) || defaultSessions);
+    } else {
+      data.sessions_unlimited = true;
+      data.sessions_total = null;
+    }
 
     if (!data.member_id) { showToast('error', t('toast_error'), t('msg_choose_member')); return; }
     if (data.price === '' || isNaN(parseFloat(data.price)) || parseFloat(data.price) < 0) {
@@ -339,7 +434,7 @@ function escAttr(v) {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 function statusBadge(status, days, isFrozen) {
-  if (isFrozen === 1)                   return `<span class="badge badge-frozen">${t('status_frozen')}</span>`;
+  if (isFrozen === 1)                   return `<span class="badge badge-frozen">${svgIcon('snowflake', 12)} ${t('status_frozen')}</span>`;
   if (status === 'active' && days > 3)  return `<span class="badge badge-active">${t('status_active_days', { days })}</span>`;
   if (status === 'active' && days <= 3) return `<span class="badge badge-warning">${t('status_expiring_days', { days })}</span>`;
   if (status === 'expired')             return `<span class="badge badge-expired">${t('status_expired')}</span>`;

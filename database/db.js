@@ -36,12 +36,14 @@ function ensureColumn(db, tableName, columnName, columnDef) {
  * Runs non-destructive schema migrations on existing databases.
  */
 function runMigrations(db) {
-  // 1. Subscriptions: freeze & partial payment / debt tracking
-  ensureColumn(db, 'subscriptions', 'amount_paid',       'REAL NOT NULL DEFAULT 0');
-  ensureColumn(db, 'subscriptions', 'amount_due',        'REAL NOT NULL DEFAULT 0');
-  ensureColumn(db, 'subscriptions', 'is_frozen',         'INTEGER NOT NULL DEFAULT 0');
-  ensureColumn(db, 'subscriptions', 'frozen_start_date', 'TEXT');
-  ensureColumn(db, 'subscriptions', 'total_frozen_days', 'INTEGER NOT NULL DEFAULT 0');
+  // 1. Subscriptions: freeze, partial payment / debt tracking & session-based tracking
+  ensureColumn(db, 'subscriptions', 'amount_paid',        'REAL NOT NULL DEFAULT 0');
+  ensureColumn(db, 'subscriptions', 'amount_due',         'REAL NOT NULL DEFAULT 0');
+  ensureColumn(db, 'subscriptions', 'is_frozen',          'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'subscriptions', 'frozen_start_date',  'TEXT');
+  ensureColumn(db, 'subscriptions', 'total_frozen_days',  'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'subscriptions', 'sessions_total',     'INTEGER DEFAULT NULL');
+  ensureColumn(db, 'subscriptions', 'sessions_remaining', 'INTEGER DEFAULT NULL');
 
   // Backfill amount_paid for legacy rows that had price > 0 and amount_paid = 0 and amount_due = 0
   db.exec(`
@@ -227,6 +229,14 @@ function initDatabase(customPath) {
     day_pass_price: '200',
     cooldown_hours: '24',
     voice_enabled: '1',
+    enable_session_tracking: '0',
+    default_monthly_sessions: '12',
+    session_packages: JSON.stringify([
+      { sessions: 12, price: 1500 },
+      { sessions: 16, price: 2000 },
+      { sessions: 30, price: 2500 },
+      { sessions: null, price: 3000 },
+    ]),
     gemini_api_key: '',
     arduino_port: '',
     relay_duration_sec: '4',
