@@ -62,11 +62,20 @@ function getSavedPort() {
   return (readSettings().DOOR_SERIAL_PORT || '').trim();
 }
 
+function safeClosePort(port) {
+  if (!port) return;
+  try {
+    if (port.isOpen) {
+      port.close(() => {});
+    }
+  } catch {}
+}
+
 function setSavedPort(portPath) {
   const cleaned = String(portPath || '').trim();
   writeSettings({ DOOR_SERIAL_PORT: cleaned });
-  if (activePort && activePort.isOpen) {
-    try { activePort.close(); } catch {}
+  if (activePort) {
+    safeClosePort(activePort);
     activePort = null;
   }
   if (!cleaned) {
@@ -108,7 +117,7 @@ async function ensurePortOpen() {
   }
 
   if (activePort) {
-    try { activePort.close(); } catch {}
+    safeClosePort(activePort);
     activePort = null;
   }
 
@@ -131,6 +140,12 @@ async function ensurePortOpen() {
 
     port.on('close', () => {
       activePort = null;
+      lastStatus = {
+        connected: false,
+        simulation: true,
+        port: portPath,
+        message: 'تم فصل المنفذ — وضع المحاكاة',
+      };
     });
 
     port.open((err) => {
@@ -191,8 +206,42 @@ async function unlockDoor() {
         return;
       }
 
-      port.drain(() => {
-        resolve({
+      let settled = false;
+      const done = (result) => {
+        if (settled) return;
+        settled = true;
+        resolve(result);
+      };
+
+      const drainTimer = setTimeout(() => {
+        done({
+          unlocked: true,
+          hardware: true,
+          simulation: false,
+          port: getSavedPort(),
+          message: 'تم إرسال أمر فتح الباب بنجاح',
+        });
+      }, 1500);
+
+      port.drain((drainErr) => {
+        clearTimeout(drainTimer);
+        if (drainErr) {
+          lastStatus = {
+            connected: false,
+            simulation: true,
+            port: getSavedPort(),
+            message: 'انقطع الاتصال أثناء الإرسال — وضع المحاكاة',
+          };
+          done({
+            unlocked: true,
+            hardware: false,
+            simulation: true,
+            port: getSavedPort(),
+            message: 'تم فتح الباب (وضع المحاكاة)',
+          });
+          return;
+        }
+        done({
           unlocked: true,
           hardware: true,
           simulation: false,
@@ -205,8 +254,8 @@ async function unlockDoor() {
 }
 
 function closeDoorPort() {
-  if (activePort && activePort.isOpen) {
-    try { activePort.close(); } catch {}
+  if (activePort) {
+    safeClosePort(activePort);
     activePort = null;
   }
 }

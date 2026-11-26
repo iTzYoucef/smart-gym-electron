@@ -1,7 +1,7 @@
 // renderer/js/pos.js
 // Lightweight Mini POS (Point of Sale) for gym drinks, supplements, and accessories
 
-import { openModal, closeModal, showToast, confirmDialog } from './app.js';
+import { openModal, closeModal, showToast, confirmDialog, unwrapIpc } from './app.js';
 
 const CATEGORIES = {
   drinks:      'مشروبات',
@@ -25,7 +25,7 @@ export async function initPos() {
 
 async function loadProducts() {
   try {
-    _products = await window.gymAPI.getPosProducts();
+    _products = unwrapIpc(await window.gymAPI.getPosProducts(), []);
     renderProducts();
     syncCartWithStock();
     renderCart();
@@ -209,9 +209,13 @@ function bindEvents() {
       e.stopPropagation();
       const ok = await confirmDialog(`هل تريد حذف المنتج "${delBtn.dataset.name}"؟`);
       if (!ok) return;
-      await window.gymAPI.deletePosProduct(Number(delBtn.dataset.id));
-      showToast('success', 'تم الحذف', 'تم حذف المنتج بنجاح');
-      await loadProducts();
+      try {
+        await window.gymAPI.deletePosProduct(Number(delBtn.dataset.id));
+        showToast('success', 'تم الحذف', 'تم حذف المنتج بنجاح');
+        await loadProducts();
+      } catch {
+        showToast('error', 'خطأ', 'تعذّر حذف المنتج');
+      }
       return;
     }
 
@@ -234,20 +238,28 @@ function bindEvents() {
   });
 
   // Checkout
-  document.getElementById('btn-pos-checkout')?.addEventListener('click', async () => {
+  document.getElementById('btn-pos-checkout')?.addEventListener('click', async (e) => {
     if (_cart.size === 0) return;
+    const btn = e.currentTarget;
+    btn.disabled = true;
     const items = Array.from(_cart.values()).map(({ product, qty }) => ({
       product_id: product.id,
       qty,
     }));
 
-    const res = await window.gymAPI.checkoutPosCart(items);
-    if (res?.success) {
-      _cart.clear();
-      showToast('success', 'تم البيع ✓', `تم تسجيل عملية بيع بقيمة ${Number(res.total).toLocaleString('en-US')} DZD`);
-      await Promise.all([loadProducts(), loadTodaySales()]);
-    } else {
-      showToast('error', 'فشل البيع', res?.error || 'تعذّر إتمام عملية البيع');
+    try {
+      const res = await window.gymAPI.checkoutPosCart(items);
+      if (res?.success) {
+        _cart.clear();
+        showToast('success', 'تم البيع ✓', `تم تسجيل عملية بيع بقيمة ${Number(res.total).toLocaleString('en-US')} DZD`);
+        await Promise.all([loadProducts(), loadTodaySales()]);
+      } else {
+        showToast('error', 'فشل البيع', res?.error || 'تعذّر إتمام عملية البيع');
+      }
+    } catch {
+      showToast('error', 'فشل البيع', 'حدث خطأ أثناء إتمام عملية البيع');
+    } finally {
+      btn.disabled = _cart.size === 0;
     }
   });
 }
@@ -292,15 +304,21 @@ function openProductModal(product = null) {
   document.getElementById('product-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(e.target).entries());
-    if (isEdit) {
-      await window.gymAPI.updatePosProduct({ ...data, id: product.id });
-      showToast('success', 'تم التحديث', `تم تحديث ${data.name}`);
-    } else {
-      await window.gymAPI.addPosProduct(data);
-      showToast('success', 'تمت الإضافة', `تمت إضافة ${data.name}`);
+    try {
+      if (isEdit) {
+        const res = await window.gymAPI.updatePosProduct({ ...data, id: product.id });
+        if (res?.success === false) { showToast('error', 'خطأ', 'تعذّر تحديث المنتج'); return; }
+        showToast('success', 'تم التحديث', `تم تحديث ${data.name}`);
+      } else {
+        const res = await window.gymAPI.addPosProduct(data);
+        if (res?.success === false) { showToast('error', 'خطأ', 'تعذّر إضافة المنتج'); return; }
+        showToast('success', 'تمت الإضافة', `تمت إضافة ${data.name}`);
+      }
+      closeModal();
+      await loadProducts();
+    } catch {
+      showToast('error', 'خطأ', 'حدث خطأ أثناء حفظ المنتج');
     }
-    closeModal();
-    await loadProducts();
   });
 }
 

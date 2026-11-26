@@ -1,6 +1,6 @@
 // renderer/js/subscriptions.js
 // Subscriptions list, Freeze/Unfreeze, Partial Payments & Debt Settlement
-import { openModal, closeModal, showToast, confirmDialog, renderAvatarHtml } from './app.js';
+import { openModal, closeModal, showToast, confirmDialog, renderAvatarHtml, unwrapIpc } from './app.js';
 
 const PLANS = [
   { key: '1month',   label: 'شهر واحد',   days: 30  },
@@ -20,7 +20,6 @@ export async function initSubscriptions(opts = {}) {
   if (!_boundToolbar) {
     bindFilterTabs();
     bindAddBtn();
-    listenForOpenSubEvent();
     _boundToolbar = true;
   }
   if (!_boundRows) {
@@ -40,7 +39,7 @@ async function loadSubscriptions(filter = 'all') {
   _currentFilter = filter;
   setLoading(true);
   try {
-    const subs = await window.gymAPI.getAllSubscriptions(filter);
+    const subs = unwrapIpc(await window.gymAPI.getAllSubscriptions(filter), []);
     renderSubscriptions(subs);
   } catch (e) {
     showToast('error', 'خطأ', 'تعذّر تحميل الاشتراكات');
@@ -69,12 +68,12 @@ function renderSubscriptions(subs) {
         <div class="member-cell">
           ${renderAvatarHtml(s.full_name, s.photo_path, 'avatar-blue')}
           <div>
-            <div class="member-name">${s.full_name}</div>
-            <div class="member-id mono">${s.member_barcode}</div>
+            <div class="member-name">${escHtml(s.full_name)}</div>
+            <div class="member-id mono">${escHtml(s.member_barcode)}</div>
           </div>
         </div>
       </td>
-      <td><span class="plan-chip">${s.plan_name}</span></td>
+      <td><span class="plan-chip">${escHtml(s.plan_name)}</span></td>
       <td class="text-muted">${formatDate(s.start_date)}</td>
       <td class="text-muted">${formatDate(s.end_date)}</td>
       <td>
@@ -94,7 +93,7 @@ function renderSubscriptions(subs) {
           ) : ''}
           ${hasDebt ? `<button class="glass-btn glass-btn-xs btn-settle-debt" data-id="${s.id}" title="تسوية المبلغ المتبقي">تسوية الدين</button>` : ''}
           <button class="glass-btn glass-btn-xs btn-renew-sub"
-            data-member-id="${s.member_id}" data-member-name="${s.full_name}" title="تجديد">
+            data-member-id="${s.member_id}" data-member-name="${escAttr(s.full_name)}" title="تجديد">
             تجديد
           </button>
           <button class="glass-btn glass-btn-xs btn-danger btn-delete-sub" data-id="${s.id}" title="حذف">
@@ -122,12 +121,6 @@ function bindAddBtn() {
   document.getElementById('btn-open-add-sub')?.addEventListener('click', () => openSubModal());
 }
 
-function listenForOpenSubEvent() {
-  document.addEventListener('open-add-sub', (e) => {
-    openSubModal(e.detail.member_id, e.detail.member_name);
-  });
-}
-
 // ─── Row actions ─────────────────────────────────────────────────────────────
 function bindRowActions() {
   const tbody = document.getElementById('subs-tbody');
@@ -141,10 +134,14 @@ function bindRowActions() {
     const settleBtn   = e.target.closest('.btn-settle-debt');
 
     if (freezeBtn) {
-      const res = await window.gymAPI.freezeSubscription(Number(freezeBtn.dataset.id));
-      if (res.changes > 0) {
-        showToast('success', 'تم التجميد', 'تم تجميد الاشتراك مؤقتاً');
-        await loadSubscriptions(_currentFilter);
+      try {
+        const res = await window.gymAPI.freezeSubscription(Number(freezeBtn.dataset.id));
+        if (res?.changes > 0) {
+          showToast('success', 'تم التجميد', 'تم تجميد الاشتراك مؤقتاً');
+          await loadSubscriptions(_currentFilter);
+        }
+      } catch {
+        showToast('error', 'خطأ', 'تعذّر تجميد الاشتراك');
       }
       return;
     }
@@ -152,7 +149,7 @@ function bindRowActions() {
     if (unfreezeBtn) {
       try {
         const res = await window.gymAPI.unfreezeSubscription(Number(unfreezeBtn.dataset.id));
-        if (res.changes > 0) {
+        if (res?.changes > 0) {
           showToast('success', 'تم فك التجميد', `تم تمديد الاشتراك بـ ${res.frozen_days} يوم حتى ${formatDate(res.new_end_date)}`);
           await loadSubscriptions(_currentFilter);
         } else {
@@ -165,10 +162,14 @@ function bindRowActions() {
     }
 
     if (settleBtn) {
-      const res = await window.gymAPI.settleSubscriptionDebt(Number(settleBtn.dataset.id));
-      if (res.changes > 0) {
-        showToast('success', 'تمت التسوية', 'تم تسديد المبلغ المتبقي بالكامل');
-        await loadSubscriptions(_currentFilter);
+      try {
+        const res = await window.gymAPI.settleSubscriptionDebt(Number(settleBtn.dataset.id));
+        if (res?.changes > 0) {
+          showToast('success', 'تمت التسوية', 'تم تسديد المبلغ المتبقي بالكامل');
+          await loadSubscriptions(_currentFilter);
+        }
+      } catch {
+        showToast('error', 'خطأ', 'تعذّر تسوية الدين');
       }
       return;
     }
@@ -182,10 +183,14 @@ function bindRowActions() {
       const id = Number(deleteBtn.dataset.id);
       const confirmed = await confirmDialog('هل تريد حذف هذا الاشتراك؟');
       if (!confirmed) return;
-      const res = await window.gymAPI.deleteSubscription(id);
-      if (res.changes > 0) {
-        showToast('success', 'تم الحذف', 'تم حذف الاشتراك');
-        await loadSubscriptions(_currentFilter);
+      try {
+        const res = await window.gymAPI.deleteSubscription(id);
+        if (res?.changes > 0) {
+          showToast('success', 'تم الحذف', 'تم حذف الاشتراك');
+          await loadSubscriptions(_currentFilter);
+        }
+      } catch {
+        showToast('error', 'خطأ', 'تعذّر حذف الاشتراك');
       }
     }
   });
@@ -193,11 +198,17 @@ function bindRowActions() {
 
 // ─── Add Subscription Modal ───────────────────────────────────────────────────
 export async function openSubModal(preselectedMemberId = null) {
-  const members = await window.gymAPI.getMembersSimple();
+  let members = [];
+  try {
+    members = unwrapIpc(await window.gymAPI.getMembersSimple(), []);
+  } catch {
+    showToast('error', 'خطأ', 'تعذّر تحميل قائمة الأعضاء');
+    return;
+  }
   const today   = new Date().toISOString().split('T')[0];
 
   const memberOptions = members.map((m) =>
-    `<option value="${m.id}" ${m.id === preselectedMemberId ? 'selected' : ''}>${m.full_name} — ${m.barcode}</option>`
+    `<option value="${m.id}" ${m.id === preselectedMemberId ? 'selected' : ''}>${escHtml(m.full_name)} — ${escHtml(m.barcode)}</option>`
   ).join('');
 
   const planOptions = PLANS.map((p) =>
@@ -279,16 +290,40 @@ export async function openSubModal(preselectedMemberId = null) {
     const data = Object.fromEntries(fd.entries());
 
     if (!data.member_id) { showToast('error', 'خطأ', 'يرجى اختيار العضو'); return; }
+    if (data.price === '' || isNaN(parseFloat(data.price)) || parseFloat(data.price) < 0) {
+      showToast('error', 'خطأ', 'يرجى إدخال سعر صحيح');
+      return;
+    }
 
-    const result = await window.gymAPI.addSubscription(data);
-    if (result.id) {
-      closeModal();
-      const memberName = members.find((m) => m.id === Number(data.member_id))?.full_name || '';
-      const dueNote = result.amount_due > 0 ? ` (دين متبقي: ${Number(result.amount_due).toLocaleString('en-US')} DZD)` : '';
-      showToast('success', 'تم التفعيل', `تم تفعيل اشتراك ${memberName} حتى ${formatDate(result.end_date)}${dueNote}`);
-      await loadSubscriptions(_currentFilter);
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const result = await window.gymAPI.addSubscription(data);
+      if (result?.id) {
+        closeModal();
+        const memberName = members.find((m) => m.id === Number(data.member_id))?.full_name || '';
+        const dueNote = result.amount_due > 0 ? ` (دين متبقي: ${Number(result.amount_due).toLocaleString('en-US')} DZD)` : '';
+        showToast('success', 'تم التفعيل', `تم تفعيل اشتراك ${memberName} حتى ${formatDate(result.end_date)}${dueNote}`);
+        await loadSubscriptions(_currentFilter);
+      } else {
+        showToast('error', 'خطأ', 'تعذّر تفعيل الاشتراك');
+      }
+    } catch {
+      showToast('error', 'خطأ', 'حدث خطأ أثناء تفعيل الاشتراك');
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
+}
+
+function escHtml(v) {
+  return String(v ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
+function escAttr(v) {
+  return String(v ?? '').replace(/"/g, '&quot;');
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────

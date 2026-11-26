@@ -135,6 +135,21 @@ const PLAN_RESPONSE_SCHEMA = {
   required: ['calories_target', 'macros', 'workout_plan', 'diet_plan', 'coach_notes'],
 };
 
+function parseAiJson(text) {
+  const cleaned = String(text || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const err = new Error('INVALID_AI_JSON_RESPONSE');
+    err.code = 'INVALID_AI_JSON_RESPONSE';
+    throw err;
+  }
+}
+
 /**
  * Generates a structured workout and nutrition plan using Gemini 2.5 Flash.
  * @param {object} input
@@ -190,7 +205,7 @@ async function generateFitnessPlan(input) {
     throw new Error('EMPTY_AI_RESPONSE');
   }
 
-  const parsed = JSON.parse(text);
+  const parsed = parseAiJson(text);
   const summary = `${goalLabel} · ${days} أيام · ${DIET_AR[input.diet_preference] ? input.diet_preference : 'standard'}`;
 
   return {
@@ -254,7 +269,7 @@ ${logsText}
   }
 
   return {
-    plan: JSON.parse(text),
+    plan: parseAiJson(text),
     prompt_summary: `تعديل ذكي للخطة · ${goalLabel}`,
   };
 }

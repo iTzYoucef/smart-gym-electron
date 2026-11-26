@@ -1,12 +1,7 @@
 const path = require('path');
-const crypto = require('crypto');
 const Database = require('better-sqlite3');
 
 let dbInstance = null;
-
-function generatePortalToken() {
-  return crypto.randomBytes(12).toString('hex');
-}
 
 /**
  * Safely adds a column to an existing SQLite table if it does not already exist.
@@ -36,15 +31,6 @@ function runMigrations(db) {
     SET amount_paid = price
     WHERE price > 0 AND amount_paid = 0 AND amount_due = 0;
   `);
-
-  // 2. Members: unique portal_token for Wi-Fi Mobile Portal QR code
-  ensureColumn(db, 'members', 'portal_token', 'TEXT');
-  const membersWithoutToken = db.prepare("SELECT id FROM members WHERE portal_token IS NULL OR portal_token = ''").all();
-  const updateTokenStmt = db.prepare('UPDATE members SET portal_token = ? WHERE id = ?');
-  for (const row of membersWithoutToken) {
-    updateTokenStmt.run(generatePortalToken(), row.id);
-  }
-  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_members_portal_token ON members(portal_token);');
 }
 
 /**
@@ -75,8 +61,7 @@ function initDatabase(customPath) {
       height_cm REAL,
       goal TEXT,
       join_date TEXT DEFAULT (datetime('now')),
-      photo_path TEXT,
-      portal_token TEXT
+      photo_path TEXT
     );
 
     CREATE TABLE IF NOT EXISTS subscriptions (
@@ -182,5 +167,4 @@ module.exports = {
   initDatabase,
   getDb,
   closeDatabase,
-  generatePortalToken,
 };

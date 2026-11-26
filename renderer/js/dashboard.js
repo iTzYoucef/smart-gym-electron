@@ -1,7 +1,7 @@
 // renderer/js/dashboard.js
 // Statistical Dashboard, Chart.js visualizations & Expiration Alert System
 
-import { showToast, renderAvatarHtml } from './app.js';
+import { showToast, renderAvatarHtml, unwrapIpc } from './app.js';
 
 const GOAL_LABELS = {
   muscle_gain:     'بناء العضلات',
@@ -36,17 +36,17 @@ export async function refreshDashboard() {
   if (!window.gymAPI) return;
 
   try {
-    const [stats, revenueRows, goalRows, alerts] = await Promise.all([
+    const [statsRes, revRes, goalRes, alertRes] = await Promise.all([
       window.gymAPI.getDashboardStats(),
       window.gymAPI.getRevenueChart(),
       window.gymAPI.getGoalDistribution(),
       window.gymAPI.getExpiringAlerts(),
     ]);
 
-    renderKPIs(stats);
-    renderRevenueChart(revenueRows);
-    renderGoalsChart(goalRows);
-    renderExpirationAlerts(alerts);
+    renderKPIs(unwrapIpc(statsRes, {}));
+    renderRevenueChart(unwrapIpc(revRes, []));
+    renderGoalsChart(unwrapIpc(goalRes, []));
+    renderExpirationAlerts(unwrapIpc(alertRes, []));
   } catch (err) {
     console.error('Failed to refresh dashboard:', err);
     showToast('error', 'خطأ', 'تعذّر تحديث إحصائيات لوحة التحكم');

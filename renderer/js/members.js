@@ -1,6 +1,6 @@
 // renderer/js/members.js
 // Full CRUD module for Gym Members with Webcam Capture & Photo Upload
-import { openModal, closeModal, showToast, confirmDialog, renderAvatarHtml } from './app.js';
+import { openModal, closeModal, showToast, confirmDialog, renderAvatarHtml, unwrapIpc } from './app.js';
 
 const GOALS = {
   weight_loss:     'خسارة الوزن',
@@ -33,10 +33,10 @@ export async function initMembers() {
 async function loadMembers(query = '') {
   setLoading(true);
   try {
-    const members = query
+    const res = query
       ? await window.gymAPI.searchMembers(query)
       : await window.gymAPI.getMembers();
-    renderMembers(members);
+    renderMembers(unwrapIpc(res, []));
   } catch (e) {
     showToast('error', 'خطأ', 'تعذّر تحميل بيانات الأعضاء');
   } finally {
@@ -140,10 +140,14 @@ function bindRowActions() {
       const { id, name } = deleteBtn.dataset;
       const confirmed = await confirmDialog(`هل تريد حذف العضو "${name}" وجميع بياناته؟`);
       if (!confirmed) return;
-      const res = await window.gymAPI.deleteMember(Number(id));
-      if (res.changes > 0) {
-        showToast('success', 'تم الحذف', `تم حذف العضو ${name} بنجاح`);
-        await loadMembers(document.getElementById('members-search-input')?.value || '');
+      try {
+        const res = await window.gymAPI.deleteMember(Number(id));
+        if (res?.changes > 0) {
+          showToast('success', 'تم الحذف', `تم حذف العضو ${name} بنجاح`);
+          await loadMembers(document.getElementById('members-search-input')?.value || '');
+        }
+      } catch {
+        showToast('error', 'خطأ', 'تعذّر حذف العضو');
       }
     }
 
@@ -291,8 +295,11 @@ export function openMemberModal(member = null) {
     removeBtn?.classList.remove('hidden');
   };
 
+  let isModalOpen = true;
+
   // Ensure camera always turns off when modal closes
   const onModalClosed = () => {
+    isModalOpen = false;
     stopCameraStream();
     window.removeEventListener('modal-closed', onModalClosed);
   };
@@ -310,10 +317,15 @@ export function openMemberModal(member = null) {
   document.getElementById('btn-open-webcam')?.addEventListener('click', async () => {
     stopCameraStream();
     try {
-      _activeStream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
         audio: false,
       });
+      if (!isModalOpen) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      _activeStream = stream;
       videoEl.srcObject = _activeStream;
       webcamBox.classList.remove('hidden');
     } catch (err) {
@@ -384,8 +396,12 @@ export function openMemberModal(member = null) {
         ? await window.gymAPI.updateMember({ ...payload, id: member.id })
         : await window.gymAPI.addMember(payload);
 
-      if (result.error === 'barcode_exists') {
+      if (result?.error === 'barcode_exists') {
         showToast('error', 'خطأ', 'الباركود مستخدم بالفعل، اختر باركود آخر');
+        return;
+      }
+      if (result?.success === false) {
+        showToast('error', 'خطأ', 'تعذّر حفظ بيانات العضو');
         return;
       }
 
@@ -431,7 +447,13 @@ function setLoading(on) {
 let _progressChart = null;
 
 export async function openMemberDetailsModal(member) {
-  const logs = await window.gymAPI.getMemberProgress(member.id);
+  let logs = [];
+  try {
+    logs = unwrapIpc(await window.gymAPI.getMemberProgress(member.id), []);
+  } catch {
+    showToast('error', 'خطأ', 'تعذّر تحميل سجل القياسات');
+    return;
+  }
 
   const today = new Date().toISOString().split('T')[0];
 
@@ -481,6 +503,15 @@ export async function openMemberDetailsModal(member) {
   `;
 
   openModal(`ملف العضو — ${member.full_name}`, html);
+
+  const onDetailsClosed = () => {
+    if (_progressChart) {
+      _progressChart.destroy();
+      _progressChart = null;
+    }
+    window.removeEventListener('modal-closed', onDetailsClosed);
+  };
+  window.addEventListener('modal-closed', onDetailsClosed);
 
   const renderLogsAndChart = (rows) => {
     const listEl  = document.getElementById('progress-logs-list');
@@ -538,22 +569,34 @@ export async function openMemberDetailsModal(member) {
     e.preventDefault();
     const fd = new FormData(e.target);
     const data = Object.fromEntries(fd.entries());
-    await window.gymAPI.addMemberProgress({ ...data, member_id: member.id });
-    const fresh = await window.gymAPI.getMemberProgress(member.id);
-    renderLogsAndChart(fresh);
-    e.target.weight_kg.value = '';
-    e.target.body_fat_pct.value = '';
-    e.target.notes.value = '';
-    showToast('success', 'تم التسجيل', 'تم تسجيل القياس الجديد بنجاح');
-    await loadMembers(document.getElementById('members-search-input')?.value || '');
+    try {
+      const addRes = await window.gymAPI.addMemberProgress({ ...data, member_id: member.id });
+      if (addRes?.success === false) {
+        showToast('error', 'تنبيه', 'يرجى إدخال وزن صحيح');
+        return;
+      }
+      const fresh = unwrapIpc(await window.gymAPI.getMemberProgress(member.id), []);
+      renderLogsAndChart(fresh);
+      e.target.weight_kg.value = '';
+      e.target.body_fat_pct.value = '';
+      e.target.notes.value = '';
+      showToast('success', 'تم التسجيل', 'تم تسجيل القياس الجديد بنجاح');
+      await loadMembers(document.getElementById('members-search-input')?.value || '');
+    } catch {
+      showToast('error', 'خطأ', 'تعذّر تسجيل القياس');
+    }
   });
 
   document.getElementById('progress-logs-list')?.addEventListener('click', async (e) => {
     const del = e.target.closest('.btn-del-progress');
     if (!del) return;
-    await window.gymAPI.deleteProgressLog(Number(del.dataset.id));
-    const fresh = await window.gymAPI.getMemberProgress(member.id);
-    renderLogsAndChart(fresh);
+    try {
+      await window.gymAPI.deleteProgressLog(Number(del.dataset.id));
+      const fresh = unwrapIpc(await window.gymAPI.getMemberProgress(member.id), []);
+      renderLogsAndChart(fresh);
+    } catch {
+      showToast('error', 'خطأ', 'تعذّر حذف القياس');
+    }
   });
 
   document.getElementById('btn-ai-adjust-plan')?.addEventListener('click', async (e) => {

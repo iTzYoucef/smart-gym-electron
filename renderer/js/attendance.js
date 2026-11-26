@@ -1,7 +1,7 @@
 // renderer/js/attendance.js
 // Barcode check-in + Smart Visual & Voice Welcome Screen + Today's log
 
-import { showToast, renderAvatarHtml } from './app.js';
+import { openModal, closeModal, showToast, renderAvatarHtml, unwrapIpc } from './app.js';
 
 let _logRefreshTimer = null;
 let _inputsBound     = false;
@@ -124,11 +124,15 @@ function showCheckinSuccess(member, days, sub, door = null) {
   showOverlay(overlay, amountDue > 0 ? 6000 : 4000);
 
   document.getElementById('btn-checkin-settle-debt')?.addEventListener('click', async () => {
-    const res = await window.gymAPI.settleSubscriptionDebt(sub.id);
-    if (res?.changes > 0) {
-      const bar = document.getElementById('checkin-debt-bar');
-      if (bar) bar.innerHTML = `<span class="badge badge-active">تمت تسوية الدين ✓</span>`;
-      showToast('success', 'تمت التسوية', `تم تسديد دين ${member.full_name} بالكامل`);
+    try {
+      const res = await window.gymAPI.settleSubscriptionDebt(sub.id);
+      if (res?.changes > 0) {
+        const bar = document.getElementById('checkin-debt-bar');
+        if (bar) bar.innerHTML = `<span class="badge badge-active">تمت تسوية الدين ✓</span>`;
+        showToast('success', 'تمت التسوية', `تم تسديد دين ${member.full_name} بالكامل`);
+      }
+    } catch {
+      showToast('error', 'خطأ', 'تعذّر تسوية الدين');
     }
   });
 }
@@ -170,12 +174,20 @@ function showCheckinError(errorCode, member) {
 }
 
 // ─── Speech Synthesis (English Voice Greeting) ───────────────────────────────
+let _cachedVoices = [];
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  _cachedVoices = window.speechSynthesis.getVoices();
+  window.speechSynthesis.addEventListener?.('voiceschanged', () => {
+    _cachedVoices = window.speechSynthesis.getVoices();
+  });
+}
+
 function speakEnglish(text) {
   if (!('speechSynthesis' in window) || !text) return;
   try {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    const voices = window.speechSynthesis.getVoices();
+    const voices = _cachedVoices.length ? _cachedVoices : window.speechSynthesis.getVoices();
     const enVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('en'));
     if (enVoice) utterance.voice = enVoice;
     utterance.lang  = 'en-US';
@@ -189,6 +201,10 @@ function speakEnglish(text) {
 
 // ─── Overlay utils ───────────────────────────────────────────────────────────
 function showOverlay(overlay, duration) {
+  if (overlay._hideCompleteTimer) {
+    clearTimeout(overlay._hideCompleteTimer);
+    overlay._hideCompleteTimer = null;
+  }
   overlay.classList.remove('hidden');
   requestAnimationFrame(() => overlay.classList.add('visible'));
   if (overlay._autoHideTimer) clearTimeout(overlay._autoHideTimer);
@@ -196,8 +212,14 @@ function showOverlay(overlay, duration) {
 }
 
 function hideOverlay(overlay) {
+  if (overlay._autoHideTimer) {
+    clearTimeout(overlay._autoHideTimer);
+    overlay._autoHideTimer = null;
+  }
   overlay.classList.remove('visible');
-  setTimeout(() => {
+  if (overlay._hideCompleteTimer) clearTimeout(overlay._hideCompleteTimer);
+  overlay._hideCompleteTimer = setTimeout(() => {
+    overlay._hideCompleteTimer = null;
     overlay.classList.add('hidden');
     overlay.innerHTML = '';
   }, 400);
@@ -206,7 +228,7 @@ function hideOverlay(overlay) {
 // ─── Today's attendance log ───────────────────────────────────────────────────
 async function loadTodayLog() {
   try {
-    const log   = await window.gymAPI.getTodayAttendance();
+    const log   = unwrapIpc(await window.gymAPI.getTodayAttendance(), []);
     const tbody = document.getElementById('today-tbody');
     const count = document.getElementById('today-count');
     if (!tbody) return;
@@ -268,8 +290,6 @@ function escHtml(v) {
 }
 
 // ─── Hardware Settings & Door Relay UI ───────────────────────────────────────
-import { openModal, closeModal } from './app.js';
-
 export async function refreshHardwareBadge() {
   const badge = document.getElementById('hardware-status-badge');
   if (!badge || !window.gymAPI?.getHardwareStatus) return;
@@ -286,10 +306,19 @@ export async function refreshHardwareBadge() {
 }
 
 export async function openHardwareSettingsModal() {
-  const [ports, status] = await Promise.all([
-    window.gymAPI.listSerialPorts(),
-    window.gymAPI.getHardwareStatus(),
-  ]);
+  let ports = [];
+  let status = { connected: false, port: '' };
+  try {
+    const [portsRes, statusRes] = await Promise.all([
+      window.gymAPI.listSerialPorts(),
+      window.gymAPI.getHardwareStatus(),
+    ]);
+    ports = unwrapIpc(portsRes, []);
+    status = statusRes || status;
+  } catch {
+    showToast('error', 'خطأ', 'تعذّر قراءة حالة المنافذ');
+    return;
+  }
 
   const buildPortOptions = (list, selected) => {
     const base = `<option value="">— وضع المحاكاة (بدون جهاز) —</option>`;
@@ -335,27 +364,39 @@ export async function openHardwareSettingsModal() {
   document.getElementById('btn-hw-close')?.addEventListener('click', closeModal);
 
   document.getElementById('btn-hw-refresh')?.addEventListener('click', async () => {
-    const freshPorts = await window.gymAPI.listSerialPorts();
-    const sel = document.getElementById('hw-port-select');
-    if (sel) sel.innerHTML = buildPortOptions(freshPorts, sel.value);
-    showToast('success', 'تم التحديث', `تم العثور على ${freshPorts.length} منفذ`);
+    try {
+      const freshPorts = unwrapIpc(await window.gymAPI.listSerialPorts(), []);
+      const sel = document.getElementById('hw-port-select');
+      if (sel) sel.innerHTML = buildPortOptions(freshPorts, sel.value);
+      showToast('success', 'تم التحديث', `تم العثور على ${freshPorts.length} منفذ`);
+    } catch {
+      showToast('error', 'خطأ', 'تعذّر تحديث قائمة المنافذ');
+    }
   });
 
   document.getElementById('btn-hw-save')?.addEventListener('click', async () => {
-    const portVal = document.getElementById('hw-port-select')?.value || '';
-    await window.gymAPI.setHardwarePort(portVal);
-    await refreshHardwareBadge();
-    showToast('success', 'تم الحفظ', portVal ? `تم حفظ المنفذ ${portVal}` : 'تم تفعيل وضع المحاكاة');
-    closeModal();
+    try {
+      const portVal = document.getElementById('hw-port-select')?.value || '';
+      await window.gymAPI.setHardwarePort(portVal);
+      await refreshHardwareBadge();
+      showToast('success', 'تم الحفظ', portVal ? `تم حفظ المنفذ ${portVal}` : 'تم تفعيل وضع المحاكاة');
+      closeModal();
+    } catch {
+      showToast('error', 'خطأ', 'تعذّر حفظ المنفذ');
+    }
   });
 
   document.getElementById('btn-hw-test')?.addEventListener('click', async () => {
-    const res = await window.gymAPI.testDoorUnlock();
-    await refreshHardwareBadge();
-    if (res?.hardware) {
-      showToast('success', 'Door Unlocked 🔓', `تم إرسال أمر الفتح إلى ${res.port}`);
-    } else {
-      showToast('success', 'Door Unlocked (Simulation) 🔓', 'تمت محاكاة فتح الباب (لا يوجد جهاز متصل)');
+    try {
+      const res = await window.gymAPI.testDoorUnlock();
+      await refreshHardwareBadge();
+      if (res?.hardware) {
+        showToast('success', 'Door Unlocked 🔓', `تم إرسال أمر الفتح إلى ${res.port}`);
+      } else {
+        showToast('success', 'Door Unlocked (Simulation) 🔓', 'تمت محاكاة فتح الباب (لا يوجد جهاز متصل)');
+      }
+    } catch {
+      showToast('error', 'خطأ', 'تعذّر اختبار فتح الباب');
     }
   });
 }

@@ -62,19 +62,24 @@ function memberSubSelect(whereClause = '', params = []) {
     SELECT m.*,
       s.plan_name AS sub_plan, s.end_date AS sub_end_date, s.price AS sub_price,
       s.amount_paid AS sub_amount_paid, s.amount_due AS sub_amount_due, s.is_frozen AS sub_is_frozen,
-      CAST(julianday(s.end_date) - julianday('now') AS INTEGER) AS days_remaining,
+      CAST(julianday(s.end_date) - julianday(date('now', 'localtime')) AS INTEGER) AS days_remaining,
       CASE
         WHEN s.end_date IS NULL THEN 'none'
         WHEN s.is_frozen = 1 THEN 'frozen'
-        WHEN s.end_date < date('now') THEN 'expired'
-        WHEN CAST(julianday(s.end_date) - julianday('now') AS INTEGER) <= 3 THEN 'expiring'
+        WHEN s.end_date < date('now', 'localtime') THEN 'expired'
+        WHEN CAST(julianday(s.end_date) - julianday(date('now', 'localtime')) AS INTEGER) <= 3 THEN 'expiring'
         ELSE 'active'
       END AS subscription_status
     FROM members m
     LEFT JOIN (
-      SELECT member_id, plan_name, end_date, price, amount_paid, amount_due, is_frozen
-      FROM   subscriptions WHERE status = 'active'
-      GROUP  BY member_id HAVING MAX(end_date)
+      SELECT s1.member_id, s1.plan_name, s1.end_date, s1.price, s1.amount_paid, s1.amount_due, s1.is_frozen
+      FROM subscriptions s1
+      WHERE s1.id = (
+        SELECT s2.id FROM subscriptions s2
+        WHERE s2.member_id = s1.member_id AND s2.status = 'active'
+        ORDER BY s2.end_date DESC, s2.id DESC
+        LIMIT 1
+      )
     ) s ON m.id = s.member_id
     ${whereClause}
     ORDER BY m.id DESC
@@ -82,7 +87,29 @@ function memberSubSelect(whereClause = '', params = []) {
 }
 
 function autoExpire(db) {
-  db.prepare(`UPDATE subscriptions SET status='expired' WHERE status='active' AND is_frozen=0 AND end_date < date('now')`).run();
+  db.prepare(`UPDATE subscriptions SET status='expired' WHERE status='active' AND is_frozen=0 AND end_date < date('now', 'localtime')`).run();
+}
+
+function safeHandle(channel, handler, fallbackData = null) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    try {
+      const res = await handler(event, ...args);
+      if (res && typeof res === 'object' && !Array.isArray(res) && 'success' in res) {
+        return res;
+      }
+      if (Array.isArray(res)) {
+        return { success: true, data: res };
+      }
+      return { success: true, data: res, ...(res && typeof res === 'object' ? res : {}) };
+    } catch (err) {
+      console.error(`[IPC Error] ${channel}:`, err);
+      return {
+        success: false,
+        data: fallbackData,
+        error: err?.code || err?.message || 'INTERNAL_ERROR',
+      };
+    }
+  });
 }
 
 function registerIpcHandlers() {
@@ -90,47 +117,47 @@ function registerIpcHandlers() {
   // ═══════════════════════════════════════════════
   // APP INFO & SETTINGS
   // ═══════════════════════════════════════════════
-  ipcMain.handle('app:get-info', () => ({
+  safeHandle('app:get-info', () => ({
     name: app.getName(), version: app.getVersion(),
     electron: process.versions.electron, node: process.versions.node,
   }));
 
-  ipcMain.handle('settings:get-api-key-status', () => geminiService.getApiKeyStatus());
+  safeHandle('settings:get-api-key-status', () => geminiService.getApiKeyStatus());
 
-  ipcMain.handle('settings:save-api-key', (_, apiKey) => geminiService.setApiKey(apiKey));
+  safeHandle('settings:save-api-key', (_, apiKey) => geminiService.setApiKey(apiKey));
 
   // ═══════════════════════════════════════════════
   // DASHBOARD KPIs & CHARTS
   // ═══════════════════════════════════════════════
-  ipcMain.handle('dashboard:get-stats', () => {
+  safeHandle('dashboard:get-stats', () => {
     const db = getDb();
     autoExpire(db);
-    const monthlySubRevenue = db.prepare(`SELECT COALESCE(SUM(price),0) AS r FROM subscriptions WHERE strftime('%Y-%m',start_date)=strftime('%Y-%m','now')`).get().r;
-    const monthlyPosRevenue = db.prepare(`SELECT COALESCE(SUM(total_price),0) AS r FROM sales WHERE strftime('%Y-%m',sale_date)=strftime('%Y-%m','now')`).get().r;
+    const monthlySubRevenue = db.prepare(`SELECT COALESCE(SUM(price),0) AS r FROM subscriptions WHERE strftime('%Y-%m',start_date)=strftime('%Y-%m','now','localtime')`).get().r;
+    const monthlyPosRevenue = db.prepare(`SELECT COALESCE(SUM(total_price),0) AS r FROM sales WHERE strftime('%Y-%m',sale_date)=strftime('%Y-%m','now','localtime')`).get().r;
     return {
       activeMembers:     db.prepare(`SELECT COUNT(DISTINCT member_id) AS c FROM subscriptions WHERE status='active'`).get().c,
       monthlySubRevenue,
       monthlyPosRevenue,
       monthlyRevenue:    monthlySubRevenue + monthlyPosRevenue,
-      todayCheckins:     db.prepare(`SELECT COUNT(*) AS c FROM attendance WHERE date(check_in_time)=date('now')`).get().c,
-      expiringSoon:      db.prepare(`SELECT COUNT(*) AS c FROM subscriptions WHERE status='active' AND julianday(end_date)-julianday('now') BETWEEN 0 AND 3`).get().c,
-      todayPosRevenue:   db.prepare(`SELECT COALESCE(SUM(total_price),0) AS r FROM sales WHERE date(sale_date)=date('now')`).get().r,
+      todayCheckins:     db.prepare(`SELECT COUNT(*) AS c FROM attendance WHERE date(check_in_time)=date('now','localtime')`).get().c,
+      expiringSoon:      db.prepare(`SELECT COUNT(*) AS c FROM subscriptions WHERE status='active' AND julianday(end_date)-julianday(date('now','localtime')) BETWEEN 0 AND 3`).get().c,
+      todayPosRevenue:   db.prepare(`SELECT COALESCE(SUM(total_price),0) AS r FROM sales WHERE date(sale_date)=date('now','localtime')`).get().r,
     };
   });
 
-  ipcMain.handle('dashboard:get-revenue-chart', () => {
+  safeHandle('dashboard:get-revenue-chart', () => {
     const db = getDb();
     const subs = db.prepare(`
       SELECT strftime('%Y-%m', start_date) AS month, COALESCE(SUM(price), 0) AS revenue
       FROM   subscriptions
-      WHERE  start_date >= date('now', '-6 months')
+      WHERE  start_date >= date('now', 'localtime', '-6 months')
       GROUP  BY month
     `).all();
 
     const pos = db.prepare(`
       SELECT strftime('%Y-%m', sale_date) AS month, COALESCE(SUM(total_price), 0) AS revenue
       FROM   sales
-      WHERE  sale_date >= date('now', '-6 months')
+      WHERE  sale_date >= date('now', 'localtime', '-6 months')
       GROUP  BY month
     `).all();
 
@@ -145,77 +172,92 @@ function registerIpcHandlers() {
     }
 
     return Array.from(map.values()).sort((a, b) => a.month.localeCompare(b.month));
-  });
+  }, []);
 
-  ipcMain.handle('dashboard:get-goal-distribution', () => {
+  safeHandle('dashboard:get-goal-distribution', () => {
     return getDb().prepare(`
       SELECT COALESCE(goal,'other') AS goal, COUNT(*) AS count
       FROM   members
       GROUP  BY goal ORDER BY count DESC
     `).all();
-  });
+  }, []);
 
-  ipcMain.handle('dashboard:get-expiring-alerts', () => {
+  safeHandle('dashboard:get-expiring-alerts', () => {
     const db = getDb();
     autoExpire(db);
     return db.prepare(`
       SELECT
         m.id, m.full_name, m.phone, m.barcode, m.photo_path,
         s.id AS sub_id, s.plan_name, s.end_date, s.status,
-        CAST(julianday(s.end_date) - julianday('now') AS INTEGER) AS days_remaining
+        CAST(julianday(s.end_date) - julianday(date('now', 'localtime')) AS INTEGER) AS days_remaining
       FROM subscriptions s
       JOIN members m ON s.member_id = m.id
-      WHERE (s.status = 'active'  AND julianday(s.end_date)-julianday('now') <= 3)
-         OR (s.status = 'expired' AND julianday('now')-julianday(s.end_date) <= 7)
+      WHERE (s.status = 'active'  AND julianday(s.end_date)-julianday(date('now','localtime')) <= 3)
+         OR (s.status = 'expired' AND julianday(date('now','localtime'))-julianday(s.end_date) <= 7)
       ORDER BY s.end_date ASC
     `).all();
-  });
+  }, []);
 
   // ═══════════════════════════════════════════════
   // MEMBERS CRUD
   // ═══════════════════════════════════════════════
-  ipcMain.handle('members:get-all', () => memberSubSelect());
+  safeHandle('members:get-all', () => memberSubSelect(), []);
 
-  ipcMain.handle('members:search', (_, query) => {
-    const q = `%${query}%`;
+  safeHandle('members:search', (_, query) => {
+    const q = `%${String(query || '').trim()}%`;
     return memberSubSelect(`WHERE m.full_name LIKE ? OR m.phone LIKE ? OR m.barcode LIKE ?`, [q, q, q]);
-  });
+  }, []);
 
-  ipcMain.handle('members:add', (_, data) => {
+  safeHandle('members:add', (_, data) => {
+    const fullName = String(data?.full_name || '').trim();
+    if (!fullName) return { success: false, data: null, error: 'full_name_required' };
+
     const db = getDb();
-    let barcode = (data.barcode || '').trim();
+    let barcode = String(data.barcode || '').trim();
     if (!barcode) {
       let attempt = generateBarcode();
       while (db.prepare('SELECT id FROM members WHERE barcode=?').get(attempt)) attempt = generateBarcode();
       barcode = attempt;
     } else {
-      if (db.prepare('SELECT id FROM members WHERE barcode=?').get(barcode)) return { error: 'barcode_exists' };
+      if (db.prepare('SELECT id FROM members WHERE barcode=?').get(barcode)) {
+        return { success: false, data: null, error: 'barcode_exists' };
+      }
     }
     const result = db.prepare(`
       INSERT INTO members (full_name,phone,barcode,gender,birth_date,weight_kg,height_cm,goal,join_date,photo_path)
-      VALUES (?,?,?,?,?,?,?,?,date('now'),?)
-    `).run(data.full_name, data.phone||null, barcode, data.gender||null, data.birth_date||null,
+      VALUES (?,?,?,?,?,?,?,?,date('now','localtime'),?)
+    `).run(fullName, data.phone||null, barcode, data.gender||null, data.birth_date||null,
            data.weight_kg ? parseFloat(data.weight_kg) : null, data.height_cm ? parseFloat(data.height_cm) : null,
            data.goal||null, data.photo_path||null);
     return { id: result.lastInsertRowid, barcode };
   });
 
-  ipcMain.handle('members:update', (_, data) => {
+  safeHandle('members:update', (_, data) => {
+    const fullName = String(data?.full_name || '').trim();
+    const id = Number(data?.id);
+    if (!id || !fullName) return { success: false, data: null, error: 'invalid_member_data' };
+
     const db = getDb();
-    if (db.prepare('SELECT id FROM members WHERE barcode=? AND id!=?').get(data.barcode, data.id))
-      return { error: 'barcode_exists' };
+    let barcode = String(data.barcode || '').trim();
+    if (!barcode) {
+      const existing = db.prepare('SELECT barcode FROM members WHERE id=?').get(id);
+      barcode = existing?.barcode || generateBarcode();
+    }
+    if (db.prepare('SELECT id FROM members WHERE barcode=? AND id!=?').get(barcode, id)) {
+      return { success: false, data: null, error: 'barcode_exists' };
+    }
     const result = db.prepare(`
       UPDATE members SET full_name=?,phone=?,barcode=?,gender=?,birth_date=?,weight_kg=?,height_cm=?,goal=?,photo_path=? WHERE id=?
-    `).run(data.full_name, data.phone||null, data.barcode, data.gender||null, data.birth_date||null,
+    `).run(fullName, data.phone||null, barcode, data.gender||null, data.birth_date||null,
            data.weight_kg ? parseFloat(data.weight_kg) : null, data.height_cm ? parseFloat(data.height_cm) : null,
-           data.goal||null, data.photo_path||null, data.id);
+           data.goal||null, data.photo_path||null, id);
     return { changes: result.changes };
   });
 
-  ipcMain.handle('members:delete', (_, id) => {
+  safeHandle('members:delete', (_, id) => {
     const db = getDb();
-    const member = db.prepare('SELECT photo_path FROM members WHERE id=?').get(id);
-    const r = db.prepare('DELETE FROM members WHERE id=?').run(id);
+    const member = db.prepare('SELECT photo_path FROM members WHERE id=?').get(Number(id));
+    const r = db.prepare('DELETE FROM members WHERE id=?').run(Number(id));
     if (r.changes > 0 && member?.photo_path) {
       try {
         const filePath = path.join(getPhotosDir(), path.basename(member.photo_path));
@@ -228,9 +270,10 @@ function registerIpcHandlers() {
   // ═══════════════════════════════════════════════
   // MEDIA / MEMBER PHOTOS
   // ═══════════════════════════════════════════════
-  ipcMain.handle('media:save-member-photo', (_, { dataUrl, oldPhotoPath }) => {
+  safeHandle('media:save-member-photo', (_, payload) => {
+    const { dataUrl, oldPhotoPath } = payload || {};
     const match = String(dataUrl || '').match(/^data:image\/(jpeg|jpg|png|webp);base64,(.+)$/i);
-    if (!match) return { error: 'invalid_image' };
+    if (!match) return { success: false, data: null, error: 'invalid_image' };
 
     const ext = match[1].toLowerCase() === 'png' ? 'png' : 'jpg';
     const filename = `member_${Date.now()}_${Math.floor(Math.random() * 1000)}.${ext}`;
@@ -246,66 +289,73 @@ function registerIpcHandlers() {
 
     return { photo_path: filename };
   });
-  ipcMain.handle('members:get-all-simple', ()      => getDb().prepare('SELECT id,full_name,barcode FROM members ORDER BY full_name ASC').all());
+  safeHandle('members:get-all-simple', () => getDb().prepare('SELECT id,full_name,barcode FROM members ORDER BY full_name ASC').all(), []);
 
   // ═══════════════════════════════════════════════
   // SUBSCRIPTIONS
   // ═══════════════════════════════════════════════
-  ipcMain.handle('subs:get-all', (_, filter = 'all') => {
+  safeHandle('subs:get-all', (_, filter = 'all') => {
     const db = getDb();
     autoExpire(db);
     const filters = {
-      active:   `WHERE s.status='active' AND CAST(julianday(s.end_date)-julianday('now') AS INTEGER) > 3`,
-      expiring: `WHERE s.status='active' AND CAST(julianday(s.end_date)-julianday('now') AS INTEGER) <= 3`,
+      active:   `WHERE s.status='active' AND CAST(julianday(s.end_date)-julianday(date('now','localtime')) AS INTEGER) > 3`,
+      expiring: `WHERE s.status='active' AND CAST(julianday(s.end_date)-julianday(date('now','localtime')) AS INTEGER) <= 3`,
       expired:  `WHERE s.status='expired'`,
     };
     return db.prepare(`
       SELECT s.*, m.full_name, m.barcode AS member_barcode, m.photo_path,
-        CAST(julianday(s.end_date)-julianday('now') AS INTEGER) AS days_remaining
+        CAST(julianday(s.end_date)-julianday(date('now','localtime')) AS INTEGER) AS days_remaining
       FROM subscriptions s JOIN members m ON s.member_id=m.id
       ${filters[filter] || ''}
       ORDER BY s.id DESC
     `).all();
-  });
+  }, []);
 
-  ipcMain.handle('subs:get-by-member', (_, member_id) =>
-    getDb().prepare(`SELECT *,CAST(julianday(end_date)-julianday('now') AS INTEGER) AS days_remaining FROM subscriptions WHERE member_id=? ORDER BY id DESC`).all(member_id));
-
-  ipcMain.handle('subs:add', (_, data) => {
+  safeHandle('subs:get-by-member', (_, member_id) => {
     const db = getDb();
-    const days      = data.plan_key === 'custom' ? Math.max(1, parseInt(data.custom_days)||30) : (PLAN_DAYS[data.plan_key]||30);
-    const startDate = data.start_date || new Date().toISOString().split('T')[0];
+    autoExpire(db);
+    return db.prepare(`SELECT *,CAST(julianday(end_date)-julianday(date('now','localtime')) AS INTEGER) AS days_remaining FROM subscriptions WHERE member_id=? ORDER BY id DESC`).all(Number(member_id));
+  }, []);
+
+  safeHandle('subs:add', (_, data) => {
+    const memberId = Number(data?.member_id);
+    if (!memberId) return { success: false, data: null, error: 'member_required' };
+
+    const db = getDb();
+    const days      = data.plan_key === 'custom' ? Math.max(1, parseInt(data.custom_days, 10) || 30) : (PLAN_DAYS[data.plan_key] || 30);
+    const startDate = data.start_date || db.prepare(`SELECT date('now','localtime') AS d`).get().d;
     const endDate   = db.prepare(`SELECT date(?,'+' || ? || ' days') AS d`).get(startDate, days).d;
     const price     = Math.max(0, parseFloat(data.price) || 0);
     const rawPaid   = data.amount_paid !== undefined && data.amount_paid !== '' ? parseFloat(data.amount_paid) : price;
     const paid      = Math.min(price, Math.max(0, isNaN(rawPaid) ? price : rawPaid));
     const due       = Math.max(0, price - paid);
+    const planName  = String(data.plan_name || '').trim() || 'اشتراك';
 
-    db.prepare(`UPDATE subscriptions SET status='superseded' WHERE member_id=? AND status='active'`).run(data.member_id);
+    db.prepare(`UPDATE subscriptions SET status='superseded' WHERE member_id=? AND status='active'`).run(memberId);
     const result = db.prepare(`
       INSERT INTO subscriptions (member_id,plan_name,price,amount_paid,amount_due,start_date,end_date,status)
       VALUES (?,?,?,?,?,?,?,'active')
-    `).run(data.member_id, data.plan_name, price, paid, due, startDate, endDate);
+    `).run(memberId, planName, price, paid, due, startDate, endDate);
     return { id: result.lastInsertRowid, end_date: endDate, amount_due: due };
   });
 
-  ipcMain.handle('subs:freeze', (_, subId) => {
+  safeHandle('subs:freeze', (_, subId) => {
     const db = getDb();
     const r = db.prepare(`
       UPDATE subscriptions
-      SET is_frozen = 1, frozen_start_date = date('now')
+      SET is_frozen = 1, frozen_start_date = date('now', 'localtime')
       WHERE id = ? AND status = 'active' AND is_frozen = 0
     `).run(Number(subId));
     return { changes: r.changes };
   });
 
-  ipcMain.handle('subs:unfreeze', (_, subId) => {
+  safeHandle('subs:unfreeze', (_, subId) => {
     const db = getDb();
     const sub = db.prepare('SELECT * FROM subscriptions WHERE id = ?').get(Number(subId));
     if (!sub || sub.is_frozen !== 1) return { changes: 0 };
 
     const frozenDaysRow = db.prepare(`
-      SELECT MAX(0, CAST(julianday('now') - julianday(COALESCE(?, date('now'))) AS INTEGER)) AS d
+      SELECT MAX(0, CAST(julianday(date('now', 'localtime')) - julianday(COALESCE(?, date('now', 'localtime'))) AS INTEGER)) AS d
     `).get(sub.frozen_start_date);
     const frozenDays = frozenDaysRow?.d || 0;
 
@@ -320,7 +370,7 @@ function registerIpcHandlers() {
     return { changes: r.changes, frozen_days: frozenDays, new_end_date: newEnd };
   });
 
-  ipcMain.handle('subs:settle-debt', (_, subId) => {
+  safeHandle('subs:settle-debt', (_, subId) => {
     const db = getDb();
     const r = db.prepare(`
       UPDATE subscriptions SET amount_paid = price, amount_due = 0 WHERE id = ?
@@ -328,34 +378,37 @@ function registerIpcHandlers() {
     return { changes: r.changes };
   });
 
-  ipcMain.handle('subs:delete', (_, id) => { const r = getDb().prepare('DELETE FROM subscriptions WHERE id=?').run(id); return { changes: r.changes }; });
+  safeHandle('subs:delete', (_, id) => {
+    const r = getDb().prepare('DELETE FROM subscriptions WHERE id=?').run(Number(id));
+    return { changes: r.changes };
+  });
 
   // ═══════════════════════════════════════════════
   // ATTENDANCE
   // ═══════════════════════════════════════════════
-  ipcMain.handle('attendance:check-in', async (_, barcode) => {
+  safeHandle('attendance:check-in', async (_, barcode) => {
     const db      = getDb();
-    const trimmed = barcode.trim();
-    if (!trimmed) return { success: false, error: 'empty' };
+    const trimmed = String(barcode ?? '').trim();
+    if (!trimmed) return { success: false, data: null, error: 'empty' };
     const member  = db.prepare('SELECT * FROM members WHERE barcode=?').get(trimmed);
-    if (!member)  return { success: false, error: 'not_found' };
+    if (!member)  return { success: false, data: null, error: 'not_found' };
     const sub     = db.prepare(`
-      SELECT *, CAST(julianday(end_date)-julianday('now') AS INTEGER) AS days_remaining
-      FROM subscriptions WHERE member_id=? AND status='active' AND (is_frozen=1 OR end_date>=date('now'))
+      SELECT *, CAST(julianday(end_date)-julianday(date('now','localtime')) AS INTEGER) AS days_remaining
+      FROM subscriptions WHERE member_id=? AND status='active' AND (is_frozen=1 OR end_date>=date('now','localtime'))
       ORDER BY end_date DESC LIMIT 1`).get(member.id);
-    if (!sub) return { success: false, error: 'no_active_sub', member };
-    if (sub.is_frozen === 1) return { success: false, error: 'frozen', member, subscription: sub };
-    db.prepare(`INSERT INTO attendance (member_id,check_in_time) VALUES (?,datetime('now'))`).run(member.id);
+    if (!sub) return { success: false, data: null, error: 'no_active_sub', member };
+    if (sub.is_frozen === 1) return { success: false, data: null, error: 'frozen', member, subscription: sub };
+    db.prepare(`INSERT INTO attendance (member_id,check_in_time) VALUES (?,datetime('now','localtime'))`).run(member.id);
     const door = await doorService.unlockDoor();
     return { success: true, member, subscription: sub, days_remaining: sub.days_remaining, door };
   });
 
-  ipcMain.handle('attendance:get-today', () =>
+  safeHandle('attendance:get-today', () =>
     getDb().prepare(`
       SELECT a.id,a.check_in_time,m.full_name,m.barcode,m.gender,m.photo_path
       FROM attendance a JOIN members m ON a.member_id=m.id
-      WHERE date(a.check_in_time)=date('now') ORDER BY a.check_in_time DESC
-    `).all());
+      WHERE date(a.check_in_time)=date('now','localtime') ORDER BY a.check_in_time DESC
+    `).all(), []);
 
   // ═══════════════════════════════════════════════
   // AI COACH (GEMINI)
@@ -383,61 +436,66 @@ function registerIpcHandlers() {
     } catch (err) {
       return {
         success: false,
+        data: null,
         error: err.code || err.message || 'AI_GENERATION_FAILED',
       };
     }
   });
 
-  ipcMain.handle('ai:get-member-plans', (_, memberId) => {
+  safeHandle('ai:get-member-plans', (_, memberId) => {
     return getDb().prepare(`
       SELECT id, member_id, created_at, prompt_summary, workout_json, diet_json
       FROM   ai_plans
       WHERE  member_id = ?
       ORDER  BY id DESC
     `).all(Number(memberId));
-  });
+  }, []);
 
-  ipcMain.handle('ai:delete-plan', (_, planId) => {
+  safeHandle('ai:delete-plan', (_, planId) => {
     const r = getDb().prepare('DELETE FROM ai_plans WHERE id=?').run(Number(planId));
     return { changes: r.changes };
   });
 
   ipcMain.handle('pdf:export-ai-plan', async (_, payload) => {
-    if (!mainWindow) return { error: 'no_window' };
+    if (!mainWindow) return { success: false, data: null, error: 'no_window' };
     try {
       return await exportPlanToPdf(mainWindow, payload);
     } catch (err) {
-      return { success: false, error: err.message || 'PDF_EXPORT_FAILED' };
+      return { success: false, data: null, error: err.message || 'PDF_EXPORT_FAILED' };
     }
   });
 
   // ═══════════════════════════════════════════════
   // BODY PROGRESS TRACKER & AI ADJUSTMENT
   // ═══════════════════════════════════════════════
-  ipcMain.handle('progress:get-by-member', (_, memberId) => {
+  safeHandle('progress:get-by-member', (_, memberId) => {
     return getDb().prepare(`
       SELECT * FROM progress_logs WHERE member_id = ? ORDER BY log_date ASC, id ASC
     `).all(Number(memberId));
-  });
+  }, []);
 
-  ipcMain.handle('progress:add', (_, data) => {
+  safeHandle('progress:add', (_, data) => {
+    const memberId = Number(data?.member_id);
+    const weight   = parseFloat(data?.weight_kg);
+    if (!memberId || isNaN(weight) || weight <= 0) {
+      return { success: false, data: null, error: 'invalid_progress_data' };
+    }
+
     const db = getDb();
-    const logDate = data.log_date || new Date().toISOString().split('T')[0];
-    const weight  = parseFloat(data.weight_kg);
-    const fat     = data.body_fat_pct !== undefined && data.body_fat_pct !== '' ? parseFloat(data.body_fat_pct) : null;
+    const logDate = data.log_date || db.prepare(`SELECT date('now','localtime') AS d`).get().d;
+    const rawFat  = data.body_fat_pct !== undefined && data.body_fat_pct !== '' ? parseFloat(data.body_fat_pct) : null;
+    const fat     = rawFat !== null && !isNaN(rawFat) ? rawFat : null;
     const res = db.prepare(`
       INSERT INTO progress_logs (member_id, log_date, weight_kg, body_fat_pct, notes)
       VALUES (?, ?, ?, ?, ?)
-    `).run(Number(data.member_id), logDate, weight, fat, data.notes || null);
+    `).run(memberId, logDate, weight, fat, data.notes || null);
 
     // Keep member's current weight synced
-    if (!isNaN(weight)) {
-      db.prepare('UPDATE members SET weight_kg = ? WHERE id = ?').run(weight, Number(data.member_id));
-    }
+    db.prepare('UPDATE members SET weight_kg = ? WHERE id = ?').run(weight, memberId);
     return { id: res.lastInsertRowid };
   });
 
-  ipcMain.handle('progress:delete', (_, id) => {
+  safeHandle('progress:delete', (_, id) => {
     const r = getDb().prepare('DELETE FROM progress_logs WHERE id = ?').run(Number(id));
     return { changes: r.changes };
   });
@@ -446,7 +504,7 @@ function registerIpcHandlers() {
     try {
       const db = getDb();
       const member = db.prepare('SELECT * FROM members WHERE id = ?').get(Number(memberId));
-      if (!member) return { success: false, error: 'MEMBER_NOT_FOUND' };
+      if (!member) return { success: false, data: null, error: 'MEMBER_NOT_FOUND' };
 
       const progressLogs = db.prepare(`
         SELECT * FROM progress_logs WHERE member_id = ? ORDER BY log_date DESC, id DESC LIMIT 12
@@ -483,22 +541,22 @@ function registerIpcHandlers() {
       const saved = db.prepare('SELECT id, created_at FROM ai_plans WHERE id=?').get(res.lastInsertRowid);
       return { success: true, id: saved.id, created_at: saved.created_at, prompt_summary, plan };
     } catch (err) {
-      return { success: false, error: err.code || err.message || 'AI_ADJUST_FAILED' };
+      return { success: false, data: null, error: err.code || err.message || 'AI_ADJUST_FAILED' };
     }
   });
 
   // ═══════════════════════════════════════════════
   // BACKUP & CLIPBOARD
   // ═══════════════════════════════════════════════
-  ipcMain.handle('backup:export', async () => {
-    if (!mainWindow) return { error: 'no_window' };
+  safeHandle('backup:export', async () => {
+    if (!mainWindow) return { success: false, data: null, error: 'no_window' };
     const result = await dialog.showSaveDialog(mainWindow, {
       title:       'حفظ نسخة احتياطية من قاعدة البيانات',
       defaultPath: `gym-backup-${new Date().toISOString().split('T')[0]}.db`,
       filters:     [{ name: 'SQLite Database', extensions: ['db'] },
                     { name: 'All Files',       extensions: ['*']  }],
     });
-    if (result.canceled || !result.filePath) return { canceled: true };
+    if (result.canceled || !result.filePath) return { success: true, canceled: true };
 
     try { getDb().pragma('wal_checkpoint(TRUNCATE)'); } catch {}
 
@@ -507,46 +565,51 @@ function registerIpcHandlers() {
     return { success: true, filePath: result.filePath };
   });
 
-  ipcMain.handle('clipboard:write', (_, text) => {
+  safeHandle('clipboard:write', (_, text) => {
     const { clipboard } = require('electron');
-    clipboard.writeText(String(text));
-    return true;
+    clipboard.writeText(String(text ?? ''));
+    return { copied: true };
   });
 
   // ═══════════════════════════════════════════════
   // MINI POS (PRODUCTS & SALES)
   // ═══════════════════════════════════════════════
-  ipcMain.handle('pos:get-products', () => {
+  safeHandle('pos:get-products', () => {
     return getDb().prepare('SELECT * FROM products ORDER BY category ASC, name ASC').all();
-  });
+  }, []);
 
-  ipcMain.handle('pos:add-product', (_, data) => {
+  safeHandle('pos:add-product', (_, data) => {
+    const name = String(data?.name || '').trim();
+    if (!name) return { success: false, data: null, error: 'product_name_required' };
     const res = getDb().prepare(`
       INSERT INTO products (name, price, stock_qty, category) VALUES (?, ?, ?, ?)
-    `).run(data.name, parseFloat(data.price) || 0, parseInt(data.stock_qty, 10) || 0, data.category || 'drinks');
+    `).run(name, Math.max(0, parseFloat(data.price) || 0), Math.max(0, parseInt(data.stock_qty, 10) || 0), data.category || 'drinks');
     return { id: res.lastInsertRowid };
   });
 
-  ipcMain.handle('pos:update-product', (_, data) => {
+  safeHandle('pos:update-product', (_, data) => {
+    const name = String(data?.name || '').trim();
+    const id   = Number(data?.id);
+    if (!id || !name) return { success: false, data: null, error: 'invalid_product_data' };
     const res = getDb().prepare(`
       UPDATE products SET name = ?, price = ?, stock_qty = ?, category = ? WHERE id = ?
-    `).run(data.name, parseFloat(data.price) || 0, parseInt(data.stock_qty, 10) || 0, data.category || 'drinks', Number(data.id));
+    `).run(name, Math.max(0, parseFloat(data.price) || 0), Math.max(0, parseInt(data.stock_qty, 10) || 0), data.category || 'drinks', id);
     return { changes: res.changes };
   });
 
-  ipcMain.handle('pos:delete-product', (_, id) => {
+  safeHandle('pos:delete-product', (_, id) => {
     const res = getDb().prepare('DELETE FROM products WHERE id = ?').run(Number(id));
     return { changes: res.changes };
   });
 
   ipcMain.handle('pos:checkout', (_, items) => {
     if (!Array.isArray(items) || items.length === 0) {
-      return { success: false, error: 'السلة فارغة' };
+      return { success: false, data: null, error: 'السلة فارغة' };
     }
     const db = getDb();
     const getProd = db.prepare('SELECT * FROM products WHERE id = ?');
     const decStock = db.prepare('UPDATE products SET stock_qty = stock_qty - ? WHERE id = ?');
-    const insSale = db.prepare('INSERT INTO sales (product_id, qty, total_price, sale_date) VALUES (?, ?, ?, datetime(\'now\'))');
+    const insSale = db.prepare(`INSERT INTO sales (product_id, qty, total_price, sale_date) VALUES (?, ?, ?, datetime('now', 'localtime'))`);
 
     const runTx = db.transaction((cartItems) => {
       let grandTotal = 0;
@@ -565,19 +628,19 @@ function registerIpcHandlers() {
 
     try {
       const total = runTx(items);
-      return { success: true, total };
+      return { success: true, data: { total }, total };
     } catch (err) {
-      return { success: false, error: err.message };
+      return { success: false, data: null, error: err.message };
     }
   });
 
-  ipcMain.handle('pos:get-today-sales', () => {
+  safeHandle('pos:get-today-sales', () => {
     const db = getDb();
     const rows = db.prepare(`
       SELECT s.id, s.qty, s.total_price, s.sale_date, p.name AS product_name
       FROM sales s
       JOIN products p ON s.product_id = p.id
-      WHERE date(s.sale_date) = date('now')
+      WHERE date(s.sale_date) = date('now', 'localtime')
       ORDER BY s.sale_date DESC, s.id DESC
     `).all();
     const totalToday = rows.reduce((sum, r) => sum + Number(r.total_price || 0), 0);
@@ -587,10 +650,10 @@ function registerIpcHandlers() {
   // ═══════════════════════════════════════════════
   // HARDWARE / DOOR RELAY (USB SERIAL)
   // ═══════════════════════════════════════════════
-  ipcMain.handle('hardware:list-ports',  ()         => doorService.listPorts());
-  ipcMain.handle('hardware:get-status',  ()         => doorService.getStatus());
-  ipcMain.handle('hardware:set-port',    (_, port)  => doorService.setSavedPort(port));
-  ipcMain.handle('hardware:test-unlock', ()         => doorService.unlockDoor());
+  safeHandle('hardware:list-ports',  ()         => doorService.listPorts(), []);
+  safeHandle('hardware:get-status',  ()         => doorService.getStatus());
+  safeHandle('hardware:set-port',    (_, port)  => doorService.setSavedPort(port));
+  safeHandle('hardware:test-unlock', ()         => doorService.unlockDoor());
 }
 
 // ─── Lifecycle ───────────────────────────────────────────────────────────────

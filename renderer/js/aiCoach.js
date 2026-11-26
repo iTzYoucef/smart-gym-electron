@@ -1,7 +1,7 @@
 // renderer/js/aiCoach.js
 // AI Personal Trainer & Nutritionist powered by Gemini 2.5 Flash
 
-import { openModal, closeModal, showToast, confirmDialog } from './app.js';
+import { openModal, closeModal, showToast, confirmDialog, unwrapIpc } from './app.js';
 
 let _membersCache = [];
 let _boundEvents  = false;
@@ -20,7 +20,7 @@ async function loadMembersDropdown() {
   if (!select) return;
 
   try {
-    _membersCache = await window.gymAPI.getMembers();
+    _membersCache = unwrapIpc(await window.gymAPI.getMembers(), []);
     const current = select.value;
 
     select.innerHTML = `<option value="">— اختر العضو —</option>` + _membersCache.map((m) =>
@@ -182,10 +182,14 @@ export async function openApiSettingsModal() {
       showToast('error', 'تنبيه', 'أدخل مفتاح API صالحاً');
       return;
     }
-    await window.gymAPI.saveApiKey(val);
-    await refreshApiKeyBadge();
-    closeModal();
-    showToast('success', 'تم الحفظ', 'تم حفظ مفتاح Gemini API بنجاح');
+    try {
+      await window.gymAPI.saveApiKey(val);
+      await refreshApiKeyBadge();
+      closeModal();
+      showToast('success', 'تم الحفظ', 'تم حفظ مفتاح Gemini API بنجاح');
+    } catch {
+      showToast('error', 'خطأ', 'تعذّر حفظ مفتاح API');
+    }
   });
 }
 
@@ -317,7 +321,7 @@ async function loadMemberHistory(memberId) {
   if (!listEl) return;
 
   try {
-    const rows = await window.gymAPI.getMemberAiPlans(memberId);
+    const rows = unwrapIpc(await window.gymAPI.getMemberAiPlans(memberId), []);
     if (!rows.length) {
       renderHistoryEmpty();
       return;
@@ -345,13 +349,17 @@ async function loadMemberHistory(memberId) {
       btn.addEventListener('click', () => {
         const row = rows.find((r) => r.id === Number(btn.dataset.id));
         if (!row) return;
-        const w = JSON.parse(row.workout_json || '{}');
-        const d = JSON.parse(row.diet_json || '[]');
-        const member = _membersCache.find((m) => m.id === row.member_id);
-        renderGeneratedPlan(
-          { ...w, diet_plan: d },
-          { member: member || { full_name: '' }, memberName: member?.full_name || '', createdAt: row.created_at, summary: row.prompt_summary }
-        );
+        try {
+          const w = JSON.parse(row.workout_json || '{}');
+          const d = JSON.parse(row.diet_json || '[]');
+          const member = _membersCache.find((m) => m.id === row.member_id);
+          renderGeneratedPlan(
+            { ...w, diet_plan: d },
+            { member: member || { full_name: '' }, memberName: member?.full_name || '', createdAt: row.created_at, summary: row.prompt_summary }
+          );
+        } catch {
+          showToast('error', 'خطأ', 'بيانات هذه الخطة تالفة ولا يمكن عرضها');
+        }
       });
     });
 
@@ -359,9 +367,13 @@ async function loadMemberHistory(memberId) {
       btn.addEventListener('click', async () => {
         const ok = await confirmDialog('هل تريد حذف هذه الخطة من سجل العضو؟');
         if (!ok) return;
-        await window.gymAPI.deleteAiPlan(Number(btn.dataset.id));
-        showToast('success', 'تم الحذف', 'تم حذف الخطة بنجاح');
-        await loadMemberHistory(memberId);
+        try {
+          await window.gymAPI.deleteAiPlan(Number(btn.dataset.id));
+          showToast('success', 'تم الحذف', 'تم حذف الخطة بنجاح');
+          await loadMemberHistory(memberId);
+        } catch {
+          showToast('error', 'خطأ', 'تعذّر حذف الخطة');
+        }
       });
     });
   } catch (err) {

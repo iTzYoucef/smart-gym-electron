@@ -180,8 +180,22 @@ export function closeModal() {
 }
 
 // ═══════════════════════════════════════════════════════════
-// SHARED MEMBER AVATAR HELPER (exported)
+// SHARED HELPERS (exported)
 // ═══════════════════════════════════════════════════════════
+export function unwrapIpc(res, fallback = []) {
+  if (res && typeof res === 'object' && !Array.isArray(res) && 'success' in res) {
+    if (!res.success) throw new Error(res.error || 'IPC_ERROR');
+    return res.data ?? fallback;
+  }
+  return res ?? fallback;
+}
+
+function escapeHtml(v) {
+  return String(v ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
 export function renderAvatarHtml(fullName, photoPath, colorClass = 'avatar-cyan', sizeClass = '') {
   const safeName = String(fullName || '').replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -216,8 +230,8 @@ export function showToast(type, title, message, duration = 4000) {
   toast.innerHTML = `
     <div class="toast-icon">${icon}</div>
     <div class="toast-body">
-      <div class="toast-title">${title}</div>
-      <div class="toast-msg">${message}</div>
+      <div class="toast-title">${escapeHtml(title)}</div>
+      <div class="toast-msg">${escapeHtml(message)}</div>
     </div>
     <button class="toast-close" aria-label="إغلاق">×</button>
   `;
@@ -240,7 +254,7 @@ export function confirmDialog(message) {
   return new Promise(resolve => {
     const html = `
       <div class="confirm-body">
-        <p>${message}</p>
+        <p>${escapeHtml(message)}</p>
         <div class="modal-footer">
           <button class="glass-btn" id="confirm-cancel">إلغاء</button>
           <button class="glass-btn glass-btn-danger" id="confirm-ok">تأكيد الحذف</button>
