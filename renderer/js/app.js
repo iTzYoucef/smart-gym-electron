@@ -7,6 +7,7 @@ import { initSubscriptions, openSubModal } from './subscriptions.js';
 import { initAttendance, destroyAttendance, bindTopbarBarcode, openHardwareSettingsModal, refreshHardwareBadge, openDayPassModal } from './attendance.js';
 import { initAiCoach, refreshApiKeyBadge } from './aiCoach.js';
 import { initPos } from './pos.js';
+import { initAuth, initTeamView } from './auth.js';
 
 // ═══════════════════════════════════════════════════════════
 // VIEW METADATA
@@ -35,6 +36,10 @@ const VIEW_META = {
   'ai-coach': {
     title:    'المدرب الذكي',
     subtitle: 'توليد برامج التمرين والتغذية بالذكاء الاصطناعي',
+  },
+  team: {
+    title:    'إدارة المدربين',
+    subtitle: 'إنشاء وإدارة حسابات الكوتش وصلاحيات الدخول',
   },
 };
 
@@ -96,6 +101,9 @@ async function activateView(viewId) {
       break;
     case 'ai-coach':
       await initAiCoach();
+      break;
+    case 'team':
+      await initTeamView();
       break;
   }
 }
@@ -340,5 +348,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   await hydrateSystemStatus();
   await refreshApiKeyBadge();
   await refreshHardwareBadge();
-  await initDashboard();
+  initAuth(async () => {
+    await initDashboard();
+  });
 });

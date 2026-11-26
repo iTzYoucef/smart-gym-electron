@@ -1,7 +1,25 @@
 const path = require('path');
+const crypto = require('crypto');
 const Database = require('better-sqlite3');
 
 let dbInstance = null;
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+  const parts = String(storedHash || '').split(':');
+  if (parts.length !== 2) return false;
+  const [salt, keyHex] = parts;
+  if (!salt || !keyHex) return false;
+  const derived = crypto.scryptSync(String(password), salt, 64);
+  const keyBuf = Buffer.from(keyHex, 'hex');
+  if (derived.length !== keyBuf.length) return false;
+  return crypto.timingSafeEqual(derived, keyBuf);
+}
 
 /**
  * Safely adds a column to an existing SQLite table if it does not already exist.
@@ -32,8 +50,12 @@ function runMigrations(db) {
     WHERE price > 0 AND amount_paid = 0 AND amount_due = 0;
   `);
 
-  // 2. Attendance: 24h anti-passback override flag
+  // 2. Attendance: 24h anti-passback override flag & audit trail
   ensureColumn(db, 'attendance', 'is_override', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'attendance', 'checked_in_by', 'TEXT');
+
+  // 3. Day passes: audit trail
+  ensureColumn(db, 'day_passes', 'created_by', 'TEXT');
 }
 
 /**
@@ -98,6 +120,7 @@ function initDatabase(customPath) {
       member_id INTEGER NOT NULL,
       check_in_time TEXT DEFAULT (datetime('now')),
       is_override INTEGER NOT NULL DEFAULT 0,
+      checked_in_by TEXT,
       FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
     );
 
@@ -105,7 +128,18 @@ function initDatabase(customPath) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       guest_name TEXT NOT NULL DEFAULT 'زائر - حصة واحدة',
       price REAL NOT NULL DEFAULT 0,
-      pass_date TEXT DEFAULT (datetime('now', 'localtime'))
+      pass_date TEXT DEFAULT (datetime('now', 'localtime')),
+      created_by TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      full_name TEXT NOT NULL,
+      username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL CHECK(role IN ('admin', 'coach')) DEFAULT 'coach',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT DEFAULT (datetime('now', 'localtime'))
     );
 
     CREATE TABLE IF NOT EXISTS progress_logs (
@@ -157,6 +191,15 @@ function initDatabase(customPath) {
     seed.run('شيكر رياضي', 1200, 10, 'accessories');
   }
 
+  // Seed default Admin account if no admin exists (only ONE admin allowed)
+  const existingAdmin = db.prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1").get();
+  if (!existingAdmin) {
+    db.prepare(`
+      INSERT INTO users (full_name, username, password_hash, role, is_active)
+      VALUES (?, ?, ?, 'admin', 1)
+    `).run('المدير العام', 'admin', hashPassword('admin123'));
+  }
+
   dbInstance = db;
   return dbInstance;
 }
@@ -179,4 +222,6 @@ module.exports = {
   initDatabase,
   getDb,
   closeDatabase,
+  hashPassword,
+  verifyPassword,
 };

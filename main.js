@@ -4,12 +4,13 @@ const path = require('path');
 const fs   = require('fs');
 const { pathToFileURL } = require('url');
 const { app, BrowserWindow, ipcMain, dialog, protocol, net } = require('electron');
-const { initDatabase, getDb, closeDatabase } = require('./database/db');
+const { initDatabase, getDb, closeDatabase, hashPassword, verifyPassword } = require('./database/db');
 const geminiService = require('./services/geminiService');
 const { exportPlanToPdf } = require('./services/pdfService');
 const doorService = require('./services/doorService');
 
 let mainWindow = null;
+let currentUser = null;
 
 // Register custom scheme for serving local member photos securely
 protocol.registerSchemesAsPrivileged([
@@ -90,6 +91,25 @@ function autoExpire(db) {
   db.prepare(`UPDATE subscriptions SET status='expired' WHERE status='active' AND is_frozen=0 AND end_date < date('now', 'localtime')`).run();
 }
 
+function requireAuth() {
+  if (!currentUser) {
+    const err = new Error('UNAUTHORIZED');
+    err.code = 'UNAUTHORIZED';
+    throw err;
+  }
+  return currentUser;
+}
+
+function requireAdmin() {
+  const user = requireAuth();
+  if (user.role !== 'admin') {
+    const err = new Error('FORBIDDEN_ADMIN_ONLY');
+    err.code = 'FORBIDDEN_ADMIN_ONLY';
+    throw err;
+  }
+  return user;
+}
+
 function safeHandle(channel, handler, fallbackData = null) {
   ipcMain.handle(channel, async (event, ...args) => {
     try {
@@ -124,33 +144,181 @@ function registerIpcHandlers() {
 
   safeHandle('settings:get-api-key-status', () => geminiService.getApiKeyStatus());
 
-  safeHandle('settings:save-api-key', (_, apiKey) => geminiService.setApiKey(apiKey));
+  safeHandle('settings:save-api-key', (_, apiKey) => {
+    requireAdmin();
+    return geminiService.setApiKey(apiKey);
+  });
+
+  // ═══════════════════════════════════════════════
+  // AUTHENTICATION & TEAM MANAGEMENT (RBAC)
+  // ═══════════════════════════════════════════════
+  safeHandle('auth:login', (_, creds) => {
+    const username = String(creds?.username || '').trim();
+    const password = String(creds?.password || '');
+    if (!username || !password) {
+      return { success: false, data: null, error: 'MISSING_CREDENTIALS' };
+    }
+
+    const db = getDb();
+    const user = db.prepare('SELECT * FROM users WHERE LOWER(username) = LOWER(?)').get(username);
+    if (!user || !verifyPassword(password, user.password_hash)) {
+      return { success: false, data: null, error: 'INVALID_CREDENTIALS' };
+    }
+    if (user.is_active !== 1) {
+      return { success: false, data: null, error: 'ACCOUNT_DISABLED' };
+    }
+
+    currentUser = {
+      id: user.id,
+      full_name: user.full_name,
+      username: user.username,
+      role: user.role,
+    };
+    return { success: true, user: currentUser };
+  });
+
+  safeHandle('auth:logout', () => {
+    currentUser = null;
+    return { loggedOut: true };
+  });
+
+  safeHandle('auth:get-current-user', () => ({ user: currentUser }));
+
+  safeHandle('users:get-all', () => {
+    requireAdmin();
+    return getDb().prepare(`
+      SELECT id, full_name, username, role, is_active, created_at
+      FROM users
+      ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END, id DESC
+    `).all();
+  }, []);
+
+  safeHandle('users:create-coach', (_, data) => {
+    requireAdmin();
+    const fullName = String(data?.full_name || '').trim();
+    const username = String(data?.username || '').trim();
+    const password = String(data?.password || '');
+
+    if (!fullName || !username || password.length < 4) {
+      return { success: false, data: null, error: 'INVALID_USER_DATA' };
+    }
+    if (data?.role && data.role !== 'coach') {
+      return { success: false, data: null, error: 'ONLY_ONE_ADMIN_ALLOWED' };
+    }
+
+    const db = getDb();
+    const exists = db.prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)').get(username);
+    if (exists) {
+      return { success: false, data: null, error: 'USERNAME_EXISTS' };
+    }
+
+    // Strictly enforce role = 'coach'
+    const res = db.prepare(`
+      INSERT INTO users (full_name, username, password_hash, role, is_active)
+      VALUES (?, ?, ?, 'coach', 1)
+    `).run(fullName, username, hashPassword(password));
+    return { id: res.lastInsertRowid };
+  });
+
+  safeHandle('users:toggle-active', (_, userId) => {
+    requireAdmin();
+    const db = getDb();
+    const target = db.prepare('SELECT id, role, is_active FROM users WHERE id = ?').get(Number(userId));
+    if (!target) return { success: false, data: null, error: 'USER_NOT_FOUND' };
+    if (target.role === 'admin') return { success: false, data: null, error: 'CANNOT_DISABLE_ADMIN' };
+
+    const nextActive = target.is_active === 1 ? 0 : 1;
+    db.prepare('UPDATE users SET is_active = ? WHERE id = ?').run(nextActive, target.id);
+    return { is_active: nextActive };
+  });
+
+  safeHandle('users:reset-password', (_, data) => {
+    requireAdmin();
+    const id = Number(data?.id);
+    const newPassword = String(data?.newPassword || '');
+    if (!id || newPassword.length < 4) {
+      return { success: false, data: null, error: 'INVALID_PASSWORD' };
+    }
+    const db = getDb();
+    const target = db.prepare('SELECT id, role FROM users WHERE id = ?').get(id);
+    if (!target || target.role !== 'coach') {
+      return { success: false, data: null, error: 'COACH_NOT_FOUND' };
+    }
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), id);
+    return { updated: true };
+  });
+
+  safeHandle('users:delete-coach', (_, userId) => {
+    requireAdmin();
+    const db = getDb();
+    const target = db.prepare('SELECT id, role FROM users WHERE id = ?').get(Number(userId));
+    if (!target) return { success: false, data: null, error: 'USER_NOT_FOUND' };
+    if (target.role === 'admin') return { success: false, data: null, error: 'CANNOT_DELETE_ADMIN' };
+    const r = db.prepare("DELETE FROM users WHERE id = ? AND role = 'coach'").run(target.id);
+    return { changes: r.changes };
+  });
+
+  safeHandle('users:change-admin-password', (_, data) => {
+    const admin = requireAdmin();
+    const currentPassword = String(data?.currentPassword || '');
+    const newPassword = String(data?.newPassword || '');
+    if (newPassword.length < 4) {
+      return { success: false, data: null, error: 'INVALID_PASSWORD' };
+    }
+    const db = getDb();
+    const row = db.prepare('SELECT * FROM users WHERE id = ? AND role = ?').get(admin.id, 'admin');
+    if (!row || !verifyPassword(currentPassword, row.password_hash)) {
+      return { success: false, data: null, error: 'INVALID_CURRENT_PASSWORD' };
+    }
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), row.id);
+    return { updated: true };
+  });
 
   // ═══════════════════════════════════════════════
   // DASHBOARD KPIs & CHARTS
   // ═══════════════════════════════════════════════
   safeHandle('dashboard:get-stats', () => {
+    const user = requireAuth();
     const db = getDb();
     autoExpire(db);
+    const activeMembers = db.prepare(`SELECT COUNT(DISTINCT member_id) AS c FROM subscriptions WHERE status='active'`).get().c;
+    const todayCheckins = db.prepare(`SELECT COUNT(*) AS c FROM attendance WHERE date(check_in_time)=date('now','localtime')`).get().c;
+    const expiringSoon  = db.prepare(`SELECT COUNT(*) AS c FROM subscriptions WHERE status='active' AND julianday(end_date)-julianday(date('now','localtime')) BETWEEN 0 AND 3`).get().c;
+
+    if (user.role !== 'admin') {
+      return {
+        activeMembers,
+        todayCheckins,
+        expiringSoon,
+        monthlySubRevenue: null,
+        monthlyPosRevenue: null,
+        monthlyDayPassRevenue: null,
+        monthlyRevenue: null,
+        todayPosRevenue: null,
+        todayDayPassRevenue: null,
+      };
+    }
+
     const monthlySubRevenue     = db.prepare(`SELECT COALESCE(SUM(price),0) AS r FROM subscriptions WHERE strftime('%Y-%m',start_date)=strftime('%Y-%m','now','localtime')`).get().r;
     const monthlyDayPassRevenue = db.prepare(`SELECT COALESCE(SUM(price),0) AS r FROM day_passes WHERE strftime('%Y-%m',pass_date)=strftime('%Y-%m','now','localtime')`).get().r;
     const monthlyPosRevenue     = db.prepare(`SELECT COALESCE(SUM(total_price),0) AS r FROM sales WHERE strftime('%Y-%m',sale_date)=strftime('%Y-%m','now','localtime')`).get().r;
     const todayPosRevenue       = db.prepare(`SELECT COALESCE(SUM(total_price),0) AS r FROM sales WHERE date(sale_date)=date('now','localtime')`).get().r;
     const todayDayPassRevenue   = db.prepare(`SELECT COALESCE(SUM(price),0) AS r FROM day_passes WHERE date(pass_date)=date('now','localtime')`).get().r;
     return {
-      activeMembers:     db.prepare(`SELECT COUNT(DISTINCT member_id) AS c FROM subscriptions WHERE status='active'`).get().c,
+      activeMembers,
       monthlySubRevenue: monthlySubRevenue + monthlyDayPassRevenue,
       monthlyPosRevenue,
       monthlyDayPassRevenue,
       monthlyRevenue:    monthlySubRevenue + monthlyDayPassRevenue + monthlyPosRevenue,
-      todayCheckins:     db.prepare(`SELECT COUNT(*) AS c FROM attendance WHERE date(check_in_time)=date('now','localtime')`).get().c,
-      expiringSoon:      db.prepare(`SELECT COUNT(*) AS c FROM subscriptions WHERE status='active' AND julianday(end_date)-julianday(date('now','localtime')) BETWEEN 0 AND 3`).get().c,
+      todayCheckins,
+      expiringSoon,
       todayPosRevenue:   todayPosRevenue + todayDayPassRevenue,
       todayDayPassRevenue,
     };
   });
 
   safeHandle('dashboard:get-revenue-chart', () => {
+    requireAdmin();
     const db = getDb();
     const subs = db.prepare(`
       SELECT strftime('%Y-%m', start_date) AS month, COALESCE(SUM(price), 0) AS revenue
@@ -215,6 +383,69 @@ function registerIpcHandlers() {
     `).all();
   }, []);
 
+  safeHandle('dashboard:get-peak-hours', () => {
+    const db = getDb();
+    const rows = db.prepare(`
+      SELECT CAST(strftime('%H', check_in_time) AS INTEGER) AS hour, COUNT(*) AS count
+      FROM attendance
+      GROUP BY hour
+      ORDER BY hour ASC
+    `).all();
+    const byHour = new Map(rows.map((r) => [Number(r.hour), Number(r.count)]));
+    const result = [];
+    for (let h = 6; h <= 23; h++) {
+      result.push({ hour: h, count: byHour.get(h) || 0 });
+    }
+    return result;
+  }, []);
+
+  safeHandle('dashboard:get-ai-insights', async () => {
+    requireAdmin();
+    const db = getDb();
+    autoExpire(db);
+
+    const activeMembers = db.prepare(`SELECT COUNT(DISTINCT member_id) AS c FROM subscriptions WHERE status='active'`).get().c;
+    const expiredMembers = db.prepare(`
+      SELECT COUNT(*) AS c FROM members m
+      WHERE NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.member_id = m.id AND s.status = 'active')
+    `).get().c;
+
+    const monthlySubRevenue = db.prepare(`SELECT COALESCE(SUM(price),0) AS r FROM subscriptions WHERE strftime('%Y-%m',start_date)=strftime('%Y-%m','now','localtime')`).get().r
+      + db.prepare(`SELECT COALESCE(SUM(price),0) AS r FROM day_passes WHERE strftime('%Y-%m',pass_date)=strftime('%Y-%m','now','localtime')`).get().r;
+    const monthlyPosRevenue = db.prepare(`SELECT COALESCE(SUM(total_price),0) AS r FROM sales WHERE strftime('%Y-%m',sale_date)=strftime('%Y-%m','now','localtime')`).get().r;
+
+    const lastMonthRevenue =
+      db.prepare(`SELECT COALESCE(SUM(price),0) AS r FROM subscriptions WHERE strftime('%Y-%m',start_date)=strftime('%Y-%m','now','localtime','-1 month')`).get().r +
+      db.prepare(`SELECT COALESCE(SUM(price),0) AS r FROM day_passes WHERE strftime('%Y-%m',pass_date)=strftime('%Y-%m','now','localtime','-1 month')`).get().r +
+      db.prepare(`SELECT COALESCE(SUM(total_price),0) AS r FROM sales WHERE strftime('%Y-%m',sale_date)=strftime('%Y-%m','now','localtime','-1 month')`).get().r;
+
+    const busiestHours = db.prepare(`
+      SELECT CAST(strftime('%H', check_in_time) AS INTEGER) AS hour, COUNT(*) AS count
+      FROM attendance
+      GROUP BY hour
+      ORDER BY count DESC
+      LIMIT 3
+    `).all();
+
+    const topGoalRow = db.prepare(`
+      SELECT COALESCE(goal, 'general_fitness') AS goal, COUNT(*) AS c
+      FROM members
+      GROUP BY goal
+      ORDER BY c DESC
+      LIMIT 1
+    `).get();
+
+    return await geminiService.generateBusinessInsights({
+      activeMembers,
+      expiredMembers,
+      monthlySubRevenue,
+      monthlyPosRevenue,
+      lastMonthRevenue,
+      busiestHours,
+      topGoal: topGoalRow?.goal || 'general_fitness',
+    });
+  });
+
   // ═══════════════════════════════════════════════
   // MEMBERS CRUD
   // ═══════════════════════════════════════════════
@@ -277,6 +508,7 @@ function registerIpcHandlers() {
   });
 
   safeHandle('members:delete', (_, id) => {
+    requireAdmin();
     const db = getDb();
     const member = db.prepare('SELECT photo_path FROM members WHERE id=?').get(Number(id));
     const r = db.prepare('DELETE FROM members WHERE id=?').run(Number(id));
@@ -393,6 +625,7 @@ function registerIpcHandlers() {
   });
 
   safeHandle('subs:settle-debt', (_, subId) => {
+    requireAdmin();
     const db = getDb();
     const r = db.prepare(`
       UPDATE subscriptions SET amount_paid = price, amount_due = 0 WHERE id = ?
@@ -401,6 +634,7 @@ function registerIpcHandlers() {
   });
 
   safeHandle('subs:delete', (_, id) => {
+    requireAdmin();
     const r = getDb().prepare('DELETE FROM subscriptions WHERE id=?').run(Number(id));
     return { changes: r.changes };
   });
@@ -447,8 +681,9 @@ function registerIpcHandlers() {
       }
     }
 
-    db.prepare(`INSERT INTO attendance (member_id,check_in_time,is_override) VALUES (?,datetime('now','localtime'),?)`)
-      .run(member.id, override ? 1 : 0);
+    const staffName = currentUser?.full_name || null;
+    db.prepare(`INSERT INTO attendance (member_id,check_in_time,is_override,checked_in_by) VALUES (?,datetime('now','localtime'),?,?)`)
+      .run(member.id, override ? 1 : 0, staffName);
     const door = await doorService.unlockDoor();
     return {
       success: true,
@@ -462,7 +697,7 @@ function registerIpcHandlers() {
 
   safeHandle('attendance:get-today', () =>
     getDb().prepare(`
-      SELECT a.id,a.check_in_time,a.is_override,m.full_name,m.barcode,m.gender,m.photo_path
+      SELECT a.id,a.check_in_time,a.is_override,a.checked_in_by,m.full_name,m.barcode,m.gender,m.photo_path
       FROM attendance a JOIN members m ON a.member_id=m.id
       WHERE date(a.check_in_time)=date('now','localtime') ORDER BY a.check_in_time DESC
     `).all(), []);
@@ -471,10 +706,11 @@ function registerIpcHandlers() {
     const db = getDb();
     const guestName = String(data?.guest_name || '').trim() || 'زائر - حصة واحدة';
     const price = Math.max(0, parseFloat(data?.price) || 0);
+    const staffName = currentUser?.full_name || null;
     const res = db.prepare(`
-      INSERT INTO day_passes (guest_name, price, pass_date)
-      VALUES (?, ?, datetime('now', 'localtime'))
-    `).run(guestName, price);
+      INSERT INTO day_passes (guest_name, price, pass_date, created_by)
+      VALUES (?, ?, datetime('now', 'localtime'), ?)
+    `).run(guestName, price, staffName);
     const door = await doorService.unlockDoor();
     return {
       id: res.lastInsertRowid,
@@ -623,6 +859,7 @@ function registerIpcHandlers() {
   // BACKUP & CLIPBOARD
   // ═══════════════════════════════════════════════
   safeHandle('backup:export', async () => {
+    requireAdmin();
     if (!mainWindow) return { success: false, data: null, error: 'no_window' };
     const result = await dialog.showSaveDialog(mainWindow, {
       title:       'حفظ نسخة احتياطية من قاعدة البيانات',

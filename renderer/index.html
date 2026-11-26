@@ -85,6 +85,11 @@
           <span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg></span>
           <span class="nav-label">المدرب الذكي</span>
         </button>
+        <button class="nav-item hidden" data-view="team" data-admin-only="true" type="button">
+          <span class="nav-pill" aria-hidden="true"></span>
+          <span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+          <span class="nav-label">إدارة المدربين</span>
+        </button>
       </nav>
 
       <div class="sidebar-footer">
@@ -127,10 +132,17 @@
             <span id="theme-toggle-icon">☀️</span>
             <span id="theme-toggle-label">فاتح</span>
           </button>
+          <div class="user-session-pill" id="user-session-pill">
+            <span class="user-display-name" id="user-display-name">—</span>
+            <span class="badge role-badge" id="user-role-badge">—</span>
+          </div>
+          <button class="glass-btn glass-btn-xs btn-danger" id="btn-logout" title="تسجيل الخروج" type="button">
+            تسجيل الخروج
+          </button>
           <button class="glass-btn glass-btn-icon" id="btn-hardware-settings" title="إعدادات قفل الباب والأجهزة (NFC / Arduino)" type="button" aria-label="إعدادات الأجهزة">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
           </button>
-          <button class="glass-btn glass-btn-icon" id="btn-backup-db" title="نسخ احتياطي لقاعدة البيانات" type="button" aria-label="نسخ احتياطي">
+          <button class="glass-btn glass-btn-icon hidden" id="btn-backup-db" data-admin-only="true" title="نسخ احتياطي لقاعدة البيانات" type="button" aria-label="نسخ احتياطي">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           </button>
         </div>
@@ -151,10 +163,13 @@
               </div>
               <div class="stat-trend up">نشط</div>
             </article>
-            <article class="glass-card stat-card stat-emerald">
+            <article class="glass-card stat-card stat-emerald hidden" data-admin-only="true">
               <div class="stat-icon-wrap"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></div>
               <div class="stat-body">
-                <span class="stat-label">إيرادات الشهر (الإجمالي)</span>
+                <div class="stat-label-row">
+                  <span class="stat-label">إيرادات الشهر (الإجمالي)</span>
+                  <button type="button" class="privacy-eye-btn" id="btn-privacy-eye" title="إخفاء / إظهار المداخيل" aria-label="إخفاء أو إظهار المداخيل">👁️</button>
+                </div>
                 <strong class="stat-value stat-value-sm" id="stat-revenue">0 DZD</strong>
                 <div class="stat-breakdown">
                   <span>الاشتراكات: <strong id="stat-revenue-subs">0 DZD</strong></span>
@@ -183,7 +198,7 @@
 
           <!-- Charts Row -->
           <div class="charts-grid">
-            <div class="glass-panel chart-panel">
+            <div class="glass-panel chart-panel hidden" id="panel-revenue-chart" data-admin-only="true">
               <div class="panel-header">
                 <h3 class="panel-title">الإيرادات الشهرية (الاشتراكات + POS)</h3>
                 <span class="panel-chip" id="stat-pos-today">مبيعات اليوم (POS): 0 DZD</span>
@@ -193,7 +208,7 @@
               </div>
             </div>
 
-            <div class="glass-panel chart-panel">
+            <div class="glass-panel chart-panel hidden" id="panel-revenue-chart" data-admin-only="true">
               <div class="panel-header">
                 <h3 class="panel-title">توزيع الأعضاء حسب الهدف</h3>
                 <span class="panel-chip">الأهداف</span>
@@ -201,6 +216,33 @@
               <div class="chart-canvas-wrap">
                 <canvas id="chart-goals"></canvas>
                 <div id="goals-chart-empty" class="chart-empty hidden">لا توجد بيانات أهداف مسجلة بعد</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Peak Hours & AI Business Advisor Row -->
+          <div class="charts-grid dash-analytics-row">
+            <div class="glass-panel chart-panel hidden" id="panel-revenue-chart" data-admin-only="true">
+              <div class="panel-header">
+                <h3 class="panel-title">تحليل أوقات الذروة (06:00 — 23:00)</h3>
+                <span class="panel-chip">الحضور بالساعة</span>
+              </div>
+              <div class="chart-canvas-wrap">
+                <canvas id="chart-peak-hours"></canvas>
+              </div>
+            </div>
+
+            <div class="glass-panel chart-panel ai-advisor-panel hidden" id="panel-ai-advisor" data-admin-only="true">
+              <div class="panel-header">
+                <h3 class="panel-title">مستشار الذكاء الاصطناعي للإدارة</h3>
+                <button type="button" class="glass-btn glass-btn-xs glass-btn-ai" id="btn-ai-insights">
+                  ✨ تحليل ذكي لأداء الصالة
+                </button>
+              </div>
+              <div id="ai-insights-body" class="ai-insights-body">
+                <div class="ai-insights-empty">
+                  اضغط على <strong>"تحليل ذكي لأداء الصالة"</strong> للحصول على 3 توصيات عملية لزيادة الأرباح وتحسين الإدارة بناءً على إحصائيات ناديك.
+                </div>
               </div>
             </div>
           </div>
@@ -518,6 +560,32 @@
           </div>
         </section>
 
+        <!-- ─── TEAM & COACHES (ADMIN ONLY) ─── -->
+        <section class="view-container hidden" id="view-team">
+          <div class="view-toolbar">
+            <button class="glass-btn glass-btn-primary" id="btn-open-add-coach" type="button">
+              + إضافة حساب كوتش
+            </button>
+            <button class="glass-btn" id="btn-change-admin-pw" type="button">
+              🔑 تغيير كلمة مرور المدير
+            </button>
+          </div>
+          <div class="glass-panel panel-no-pad">
+            <table class="glass-table" id="team-table">
+              <thead>
+                <tr>
+                  <th>الاسم الكامل</th>
+                  <th>اسم المستخدم</th>
+                  <th>الدور</th>
+                  <th>الحالة</th>
+                  <th>الإجراءات</th>
+                </tr>
+              </thead>
+              <tbody id="team-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
       </main>
     </div><!-- /workspace -->
   </div><!-- /app-shell -->
@@ -532,6 +600,32 @@
         </button>
       </div>
       <div class="modal-body" id="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- iOS 26 Liquid Glass Login Screen Overlay -->
+  <div id="login-overlay" class="login-overlay" role="dialog" aria-modal="true" aria-label="تسجيل الدخول">
+    <div class="glass-panel login-card">
+      <div class="brand-logo login-logo">SG</div>
+      <h2 class="login-title">Smart Gym</h2>
+      <p class="login-subtitle">مرحباً بك — يرجى تسجيل الدخول للمتابعة</p>
+      <form id="login-form" class="login-form" autocomplete="off">
+        <div class="form-group">
+          <label class="form-label">اسم المستخدم</label>
+          <input class="glass-field mono" type="text" id="login-username" name="username" placeholder="admin" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label">كلمة المرور</label>
+          <div class="pw-input-wrap">
+            <input class="glass-field" type="password" id="login-password" name="password" placeholder="••••••" required />
+            <button type="button" class="pw-eye-btn" id="btn-toggle-pw" aria-label="إظهار أو إخفاء كلمة المرور">👁️</button>
+          </div>
+        </div>
+        <div id="login-error" class="login-error hidden"></div>
+        <button type="submit" class="glass-btn glass-btn-primary login-submit-btn" id="btn-login-submit">
+          تسجيل الدخول
+        </button>
+      </form>
     </div>
   </div>
 

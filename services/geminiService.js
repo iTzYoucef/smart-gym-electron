@@ -274,10 +274,81 @@ ${logsText}
   };
 }
 
+const BUSINESS_INSIGHTS_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    summary: { type: Type.STRING },
+    recommendations: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          title:  { type: Type.STRING },
+          action: { type: Type.STRING },
+          impact: { type: Type.STRING },
+        },
+        required: ['title', 'action', 'impact'],
+      },
+    },
+  },
+  required: ['summary', 'recommendations'],
+};
+
+/**
+ * Generates 3 actionable management & marketing recommendations from anonymized gym KPIs.
+ * @param {object} stats
+ */
+async function generateBusinessInsights(stats) {
+  const apiKey = getApiKey();
+  if (!apiKey) {
+    const err = new Error('GEMINI_API_KEY_MISSING');
+    err.code = 'GEMINI_API_KEY_MISSING';
+    throw err;
+  }
+
+  const ai = new GoogleGenAI({ apiKey });
+  const topGoalLabel = GOAL_AR[stats.topGoal] || stats.topGoal || 'اللياقة العامة';
+  const peakHoursText = (stats.busiestHours || []).length
+    ? stats.busiestHours.map((h) => `${String(h.hour).padStart(2, '0')}:00 (${h.count} زيارة)`).join('، ')
+    : 'لا توجد بيانات حضور كافية بعد';
+
+  const prompt = `
+أنت مستشار أعمال وإدارة أندية رياضية محترف. حلّل المؤشرات المجمّعة والمجهولة الهوية التالية لنادي رياضي في الجزائر (العملة DZD):
+- الأعضاء النشطون حالياً: ${stats.activeMembers ?? 0}
+- الأعضاء ذوو الاشتراكات المنتهية: ${stats.expiredMembers ?? 0}
+- إيرادات الاشتراكات والحصص هذا الشهر: ${stats.monthlySubRevenue ?? 0} DZD
+- إيرادات نقطة البيع (POS) هذا الشهر: ${stats.monthlyPosRevenue ?? 0} DZD
+- إيرادات الشهر الماضي (إجمالي): ${stats.lastMonthRevenue ?? 0} DZD
+- أكثر هدف تدريبي شائع: ${topGoalLabel}
+- أكثر ساعات الذروة ازدحاماً: ${peakHoursText}
+
+المطلوب:
+1. اكتب summary قصيراً من جملة واحدة يلخص وضع النادي الحالي.
+2. قدّم 3 توصيات عملية ومحددة باللغة العربية في recommendations (إدارة، تسويق، وزيادة الإيرادات أو استغلال أوقات الفراغ/الذروة).
+  `.trim();
+
+  const response = await ai.models.generateContent({
+    model: MODEL_NAME,
+    contents: prompt,
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: BUSINESS_INSIGHTS_SCHEMA,
+      temperature: 0.4,
+    },
+  });
+
+  const text = response.text;
+  if (!text) {
+    throw new Error('EMPTY_AI_RESPONSE');
+  }
+  return parseAiJson(text);
+}
+
 module.exports = {
   setSettingsDir,
   getApiKeyStatus,
   setApiKey,
   generateFitnessPlan,
   adjustFitnessPlan,
+  generateBusinessInsights,
 };

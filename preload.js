@@ -6,11 +6,24 @@ contextBridge.exposeInMainWorld('gymAPI', {
   getApiKeyStatus:  ()       => ipcRenderer.invoke('settings:get-api-key-status'),
   saveApiKey:       (apiKey) => ipcRenderer.invoke('settings:save-api-key', apiKey),
 
+  // ── Authentication & Team (RBAC) ───────────────
+  login:               (creds) => ipcRenderer.invoke('auth:login', creds),
+  logout:              ()      => ipcRenderer.invoke('auth:logout'),
+  getCurrentUser:      ()      => ipcRenderer.invoke('auth:get-current-user'),
+  getAllUsers:          ()      => ipcRenderer.invoke('users:get-all'),
+  createCoach:         (data)  => ipcRenderer.invoke('users:create-coach', data),
+  toggleCoachActive:   (id)    => ipcRenderer.invoke('users:toggle-active', id),
+  resetCoachPassword:  (data)  => ipcRenderer.invoke('users:reset-password', data),
+  deleteCoach:         (id)    => ipcRenderer.invoke('users:delete-coach', id),
+  changeAdminPassword: (data)  => ipcRenderer.invoke('users:change-admin-password', data),
+
   // ── Dashboard ──────────────────────────────────
   getDashboardStats:   () => ipcRenderer.invoke('dashboard:get-stats'),
   getRevenueChart:     () => ipcRenderer.invoke('dashboard:get-revenue-chart'),
   getGoalDistribution: () => ipcRenderer.invoke('dashboard:get-goal-distribution'),
   getExpiringAlerts:   () => ipcRenderer.invoke('dashboard:get-expiring-alerts'),
+  getPeakHours:        () => ipcRenderer.invoke('dashboard:get-peak-hours'),
+  getAiInsights:       () => ipcRenderer.invoke('dashboard:get-ai-insights'),
 
   // ── Backup & Clipboard ─────────────────────────
   exportBackup:    ()     => ipcRenderer.invoke('backup:export'),

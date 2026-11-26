@@ -1,6 +1,7 @@
 // renderer/js/subscriptions.js
 // Subscriptions list, Freeze/Unfreeze, Partial Payments & Debt Settlement
 import { openModal, closeModal, showToast, confirmDialog, renderAvatarHtml, unwrapIpc } from './app.js';
+import { isAdmin } from './auth.js';
 
 const PLANS = [
   { key: '1month',   label: 'شهر واحد',   days: 30  },
@@ -91,14 +92,16 @@ function renderSubscriptions(subs) {
               ? `<button class="glass-btn glass-btn-xs glass-btn-primary btn-unfreeze-sub" data-id="${s.id}" title="إلغاء التجميد وتمديد الاشتراك">فك التجميد</button>`
               : `<button class="glass-btn glass-btn-xs btn-freeze-sub" data-id="${s.id}" title="تجميد الاشتراك مؤقتاً">تجميد ❄️</button>`
           ) : ''}
-          ${hasDebt ? `<button class="glass-btn glass-btn-xs btn-settle-debt" data-id="${s.id}" title="تسوية المبلغ المتبقي">تسوية الدين</button>` : ''}
+          ${hasDebt && isAdmin() ? `<button class="glass-btn glass-btn-xs btn-settle-debt" data-id="${s.id}" title="تسوية المبلغ المتبقي">تسوية الدين</button>` : ''}
           <button class="glass-btn glass-btn-xs btn-renew-sub"
             data-member-id="${s.member_id}" data-member-name="${escAttr(s.full_name)}" title="تجديد">
             تجديد
           </button>
-          <button class="glass-btn glass-btn-xs btn-danger btn-delete-sub" data-id="${s.id}" title="حذف">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
-          </button>
+          ${isAdmin() ? `
+            <button class="glass-btn glass-btn-xs btn-danger btn-delete-sub" data-id="${s.id}" title="حذف">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+            </button>
+          ` : ''}
         </div>
       </td>
     `;
@@ -162,6 +165,7 @@ function bindRowActions() {
     }
 
     if (settleBtn) {
+      if (!isAdmin()) { showToast('error', 'غير مصرح', 'تسوية الديون متاحة للمدير العام فقط'); return; }
       try {
         const res = await window.gymAPI.settleSubscriptionDebt(Number(settleBtn.dataset.id));
         if (res?.changes > 0) {

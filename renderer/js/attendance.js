@@ -2,6 +2,7 @@
 // Barcode check-in + Smart Visual & Voice Welcome Screen + Today's log
 
 import { openModal, closeModal, showToast, renderAvatarHtml, unwrapIpc } from './app.js';
+import { isAdmin } from './auth.js';
 
 let _logRefreshTimer = null;
 let _inputsBound     = false;
@@ -96,9 +97,7 @@ function showCheckinSuccess(member, days, sub, door = null, isOverride = false) 
   const debtHtml = amountDue > 0
     ? `<div class="checkin-debt-bar" id="checkin-debt-bar">
          <span class="badge badge-debt">رصيد غير مدفوع: ${amountDue.toLocaleString('en-US')} DZD</span>
-         <button type="button" class="glass-btn glass-btn-xs btn-settle-debt" id="btn-checkin-settle-debt">
-           تسوية الدين
-         </button>
+         ${isAdmin() ? `<button type="button" class="glass-btn glass-btn-xs btn-settle-debt" id="btn-checkin-settle-debt">تسوية الدين</button>` : ''}
        </div>`
     : '';
 
@@ -128,6 +127,7 @@ function showCheckinSuccess(member, days, sub, door = null, isOverride = false) 
   showOverlay(overlay, amountDue > 0 ? 6000 : 4000);
 
   document.getElementById('btn-checkin-settle-debt')?.addEventListener('click', async () => {
+    if (!isAdmin()) return;
     try {
       const res = await window.gymAPI.settleSubscriptionDebt(sub.id);
       if (res?.changes > 0) {

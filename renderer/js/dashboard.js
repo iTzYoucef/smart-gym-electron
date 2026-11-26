@@ -2,6 +2,7 @@
 // Statistical Dashboard, Chart.js visualizations & Expiration Alert System
 
 import { showToast, renderAvatarHtml, unwrapIpc } from './app.js';
+import { isAdmin } from './auth.js';
 
 const GOAL_LABELS = {
   muscle_gain:     'بناء العضلات',
@@ -19,9 +20,16 @@ const GOAL_COLORS = [
   'rgba(245, 158, 11, 0.85)',  // Amber
 ];
 
-let _revenueChart = null;
-let _goalsChart   = null;
-let _boundEvents  = false;
+let _revenueChart   = null;
+let _goalsChart     = null;
+let _peakHoursChart = null;
+let _boundEvents    = false;
+let _lastStats      = null;
+let _privacyMasked  = false;
+
+try {
+  _privacyMasked = localStorage.getItem('smartgym-privacy') === '1';
+} catch {}
 
 function getChartPalette() {
   const isLight = document.documentElement.getAttribute('data-theme') === 'light';
@@ -62,15 +70,29 @@ function updateChartsTheme() {
     opts.plugins.tooltip.borderColor = p.tooltipBorder;
     _goalsChart.update();
   }
+  if (_peakHoursChart) {
+    const opts = _peakHoursChart.options;
+    opts.plugins.tooltip.backgroundColor = p.tooltipBg;
+    opts.plugins.tooltip.titleColor = p.tooltipTitle;
+    opts.plugins.tooltip.bodyColor = p.tooltipBody;
+    opts.plugins.tooltip.borderColor = p.tooltipBorder;
+    opts.scales.x.ticks.color = p.tickColor;
+    opts.scales.y.ticks.color = p.tickColor;
+    opts.scales.y.grid.color = p.gridColor;
+    _peakHoursChart.update();
+  }
 }
 
 // ─── Entry point ─────────────────────────────────────────────────────────────
 export async function initDashboard() {
   if (!_boundEvents) {
     bindAlertActions();
+    bindPrivacyToggle();
+    bindAiInsightsButton();
     window.addEventListener('theme-changed', updateChartsTheme);
     _boundEvents = true;
   }
+  updatePrivacyEyeUi();
   await refreshDashboard();
 }
 
@@ -78,21 +100,43 @@ export async function refreshDashboard() {
   if (!window.gymAPI) return;
 
   try {
-    const [statsRes, revRes, goalRes, alertRes] = await Promise.all([
+    const admin = isAdmin();
+    const [statsRes, revRes, goalRes, alertRes, peakRes] = await Promise.all([
       window.gymAPI.getDashboardStats(),
-      window.gymAPI.getRevenueChart(),
+      admin ? window.gymAPI.getRevenueChart() : Promise.resolve({ success: true, data: [] }),
       window.gymAPI.getGoalDistribution(),
       window.gymAPI.getExpiringAlerts(),
+      window.gymAPI.getPeakHours(),
     ]);
 
-    renderKPIs(unwrapIpc(statsRes, {}));
-    renderRevenueChart(unwrapIpc(revRes, []));
+    _lastStats = unwrapIpc(statsRes, {});
+    renderKPIs(_lastStats);
+    if (admin) renderRevenueChart(unwrapIpc(revRes, []));
     renderGoalsChart(unwrapIpc(goalRes, []));
+    renderPeakHoursChart(unwrapIpc(peakRes, []));
     renderExpirationAlerts(unwrapIpc(alertRes, []));
   } catch (err) {
     console.error('Failed to refresh dashboard:', err);
     showToast('error', 'خطأ', 'تعذّر تحديث إحصائيات لوحة التحكم');
   }
+}
+
+// ─── Privacy Mode ────────────────────────────────────────────────────────────
+function updatePrivacyEyeUi() {
+  const btn = document.getElementById('btn-privacy-eye');
+  if (btn) {
+    btn.textContent = _privacyMasked ? '🙈' : '👁️';
+    btn.classList.toggle('active', _privacyMasked);
+  }
+}
+
+function bindPrivacyToggle() {
+  document.getElementById('btn-privacy-eye')?.addEventListener('click', () => {
+    _privacyMasked = !_privacyMasked;
+    try { localStorage.setItem('smartgym-privacy', _privacyMasked ? '1' : '0'); } catch {}
+    updatePrivacyEyeUi();
+    if (_lastStats) renderKPIs(_lastStats);
+  });
 }
 
 // ─── KPI Cards ───────────────────────────────────────────────────────────────
@@ -105,13 +149,17 @@ function renderKPIs(stats) {
   const expiringEl   = document.getElementById('stat-expiring');
   const posTodayEl   = document.getElementById('stat-pos-today');
 
+  const fmtDzd = (val) => _privacyMasked ? '•••• DZD' : `${Number(val || 0).toLocaleString('en-US')} DZD`;
+
   if (activeEl)     activeEl.textContent     = stats.activeMembers ?? 0;
-  if (revenueEl)    revenueEl.textContent    = `${Number(stats.monthlyRevenue || 0).toLocaleString('en-US')} DZD`;
-  if (revenueSubEl) revenueSubEl.textContent = `${Number(stats.monthlySubRevenue || 0).toLocaleString('en-US')} DZD`;
-  if (revenuePosEl) revenuePosEl.textContent = `${Number(stats.monthlyPosRevenue || 0).toLocaleString('en-US')} DZD`;
+  if (revenueEl)    revenueEl.textContent    = fmtDzd(stats.monthlyRevenue);
+  if (revenueSubEl) revenueSubEl.textContent = fmtDzd(stats.monthlySubRevenue);
+  if (revenuePosEl) revenuePosEl.textContent = fmtDzd(stats.monthlyPosRevenue);
   if (checkinEl)    checkinEl.textContent    = stats.todayCheckins ?? 0;
   if (expiringEl)   expiringEl.textContent   = stats.expiringSoon ?? 0;
-  if (posTodayEl)   posTodayEl.textContent   = `مبيعات اليوم (POS): ${Number(stats.todayPosRevenue || 0).toLocaleString('en-US')} DZD`;
+  if (posTodayEl)   posTodayEl.textContent   = _privacyMasked
+    ? 'مبيعات اليوم (POS): •••• DZD'
+    : `مبيعات اليوم (POS): ${Number(stats.todayPosRevenue || 0).toLocaleString('en-US')} DZD`;
 }
 
 // ─── Chart 1: 6-Month Revenue (Subscriptions + POS Sales) ────────────────────
@@ -296,6 +344,134 @@ function renderGoalsChart(rows) {
         },
       },
     },
+  });
+}
+
+// ─── Chart 3: Peak Hours Analytics (06:00 - 23:00) ───────────────────────────
+function renderPeakHoursChart(rows) {
+  const canvas = document.getElementById('chart-peak-hours');
+  if (!canvas || typeof window.Chart === 'undefined') return;
+
+  const labels = rows.map((r) => `${String(r.hour).padStart(2, '0')}:00`);
+  const data   = rows.map((r) => Number(r.count || 0));
+
+  if (_peakHoursChart) {
+    _peakHoursChart.data.labels           = labels;
+    _peakHoursChart.data.datasets[0].data = data;
+    _peakHoursChart.update();
+    return;
+  }
+
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createLinearGradient(0, 0, 0, 220);
+  grad.addColorStop(0, 'rgba(16, 185, 129, 0.45)');
+  grad.addColorStop(1, 'rgba(34, 211, 238, 0.04)');
+
+  const p = getChartPalette();
+
+  _peakHoursChart = new window.Chart(ctx, {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [
+        {
+          label: 'عدد الزيارات',
+          data,
+          borderColor: '#10b981',
+          backgroundColor: grad,
+          borderWidth: 2.2,
+          fill: true,
+          tension: 0.38,
+          pointRadius: 3,
+          pointBackgroundColor: '#22d3ee',
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          rtl: true,
+          backgroundColor: p.tooltipBg,
+          titleColor: p.tooltipTitle,
+          bodyColor: p.tooltipBody,
+          borderColor: p.tooltipBorder,
+          borderWidth: 1,
+          padding: 10,
+          callbacks: {
+            label: (item) => ` ${item.raw} زيارة`,
+          },
+        },
+      },
+      scales: {
+        x: {
+          grid: { display: false },
+          ticks: { color: p.tickColor, font: { family: 'Cairo', size: 10 }, maxRotation: 0 },
+        },
+        y: {
+          beginAtZero: true,
+          grid: { color: p.gridColor },
+          ticks: {
+            color: p.tickColor,
+            stepSize: 1,
+            font: { family: 'Cairo', size: 10.5 },
+          },
+        },
+      },
+    },
+  });
+}
+
+// ─── AI Business Advisor ─────────────────────────────────────────────────────
+function bindAiInsightsButton() {
+  const btn = document.getElementById('btn-ai-insights');
+  const body = document.getElementById('ai-insights-body');
+  if (!btn || !body) return;
+
+  btn.addEventListener('click', async () => {
+    if (!navigator.onLine) {
+      showToast('error', 'وضع عدم الاتصال', 'يتطلب مستشار الذكاء الاصطناعي اتصالاً بالإنترنت');
+      return;
+    }
+    btn.disabled = true;
+    const origText = btn.textContent;
+    btn.textContent = 'جاري التحليل...';
+    body.innerHTML = `<div class="ai-insights-empty">جاري تحليل مؤشرات النادي عبر Gemini 2.5 Flash...</div>`;
+
+    try {
+      const res = await window.gymAPI.getAiInsights();
+      if (!res?.success) {
+        if (res?.error === 'GEMINI_API_KEY_MISSING') {
+          showToast('error', 'مفتاح API مفقود', 'أضف مفتاح Gemini API من إعدادات المدرب الذكي');
+        } else {
+          showToast('error', 'فشل التحليل', res?.error || 'تعذّر توليد التوصيات');
+        }
+        body.innerHTML = `<div class="ai-insights-empty">تعذّر التحليل. تأكد من مفتاح Gemini API وحاول مجدداً.</div>`;
+        return;
+      }
+
+      const data = res.data || res;
+      const recs = Array.isArray(data.recommendations) ? data.recommendations : [];
+      body.innerHTML = `
+        <p class="ai-insights-summary">${escHtml(data.summary || '')}</p>
+        <div class="ai-insights-list">
+          ${recs.slice(0, 3).map((r, i) => `
+            <div class="ai-insight-item">
+              <div class="ai-insight-title"><span>${i + 1}.</span> ${escHtml(r.title)}</div>
+              <div class="ai-insight-action">${escHtml(r.action)}</div>
+              <div class="ai-insight-impact">الأثر المتوقع: ${escHtml(r.impact)}</div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    } catch {
+      showToast('error', 'خطأ', 'حدث خطأ أثناء تحليل أداء الصالة');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
   });
 }
 
