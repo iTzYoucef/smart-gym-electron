@@ -17,11 +17,11 @@ function getGoalLabels() {
 }
 
 const GOAL_COLORS = [
-  'rgba(56, 189, 248, 0.88)',  // Sky Cyan
-  'rgba(52, 211, 153, 0.88)',  // Emerald
-  'rgba(167, 139, 250, 0.88)', // Violet
-  'rgba(251, 191, 36, 0.88)',  // Amber
-  'rgba(251, 113, 133, 0.88)', // Rose
+  'rgba(16, 185, 129, 0.88)',  // Athletic Emerald
+  'rgba(228, 228, 231, 0.85)', // Zinc Silver
+  'rgba(99, 102, 241, 0.88)',  // Indigo
+  'rgba(245, 158, 11, 0.85)',  // Amber
+  'rgba(239, 68, 68, 0.85)',   // Red
 ];
 
 let _revenueChart    = null;
@@ -39,15 +39,15 @@ try {
 function getChartPalette() {
   const isLight = document.documentElement.getAttribute('data-theme') === 'light';
   return {
-    tickColor:      isLight ? '#475569' : '#CBD5E1',
-    legendColor:    isLight ? '#1e293b' : '#F8FAFC',
-    gridColor:      isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(255, 255, 255, 0.07)',
-    tooltipBg:      isLight ? 'rgba(255, 255, 255, 0.94)' : 'rgba(15, 23, 42, 0.94)',
-    tooltipTitle:   isLight ? '#0f172a' : '#F8FAFC',
-    tooltipBody:    isLight ? '#0284c7' : '#38BDF8',
-    tooltipGoal:    isLight ? '#334155' : '#E2E8F0',
-    tooltipBorder:  isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(56, 189, 248, 0.28)',
-    doughnutBorder: isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(30, 41, 59, 0.9)',
+    tickColor:      isLight ? '#475569' : '#A1A1AA',
+    legendColor:    isLight ? '#1e293b' : '#F4F4F5',
+    gridColor:      isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(255, 255, 255, 0.06)',
+    tooltipBg:      isLight ? 'rgba(255, 255, 255, 0.94)' : '#181A1F',
+    tooltipTitle:   isLight ? '#0f172a' : '#F4F4F5',
+    tooltipBody:    isLight ? '#0284c7' : '#10B981',
+    tooltipGoal:    isLight ? '#334155' : '#E4E4E7',
+    tooltipBorder:  isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.12)',
+    doughnutBorder: isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(28, 31, 38, 0.9)',
   };
 }
 
@@ -288,8 +288,8 @@ function renderWeeklyAttendanceChart(rows = []) {
       datasets: [{
         label: t('ds_visits'),
         data,
-        backgroundColor: 'rgba(56, 189, 248, 0.55)',
-        borderColor: '#38BDF8',
+        backgroundColor: 'rgba(16, 185, 129, 0.52)',
+        borderColor: '#10B981',
         borderWidth: 1.5,
         borderRadius: 8,
         maxBarThickness: 28,
@@ -451,12 +451,12 @@ function renderRevenueChart(rows) {
 
   const ctx = canvas.getContext('2d');
   const subGrad = ctx.createLinearGradient(0, 0, 0, 260);
-  subGrad.addColorStop(0, 'rgba(56, 189, 248, 0.58)');
-  subGrad.addColorStop(1, 'rgba(59, 130, 246, 0.1)');
+  subGrad.addColorStop(0, 'rgba(16, 185, 129, 0.55)');
+  subGrad.addColorStop(1, 'rgba(16, 185, 129, 0.08)');
 
   const posGrad = ctx.createLinearGradient(0, 0, 0, 260);
-  posGrad.addColorStop(0, 'rgba(167, 139, 250, 0.62)');
-  posGrad.addColorStop(1, 'rgba(124, 58, 237, 0.12)');
+  posGrad.addColorStop(0, 'rgba(99, 102, 241, 0.55)');
+  posGrad.addColorStop(1, 'rgba(99, 102, 241, 0.08)');
 
   const p = getChartPalette();
 
@@ -633,8 +633,8 @@ function renderPeakHoursChart(rows) {
 
   const ctx = canvas.getContext('2d');
   const grad = ctx.createLinearGradient(0, 0, 0, 220);
-  grad.addColorStop(0, 'rgba(52, 211, 153, 0.48)');
-  grad.addColorStop(1, 'rgba(56, 189, 248, 0.05)');
+  grad.addColorStop(0, 'rgba(16, 185, 129, 0.42)');
+  grad.addColorStop(1, 'rgba(16, 185, 129, 0.04)');
 
   const p = getChartPalette();
 
@@ -646,7 +646,7 @@ function renderPeakHoursChart(rows) {
         {
           label: t('ds_visits'),
           data,
-          borderColor: '#34D399',
+          borderColor: '#10B981',
           backgroundColor: grad,
           borderWidth: 2.2,
           fill: true,

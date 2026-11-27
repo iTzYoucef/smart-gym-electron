@@ -6,43 +6,44 @@
 /* ─── 1. DESIGN TOKENS (iOS 26 LIQUID GLASS — DARK & LIGHT) ─── */
 :root,
 [data-theme="dark"] {
-  /* Base palette — Midnight Slate & Deep Sapphire */
-  --bg-base:           #0B1120;
-  --text-primary:      #F8FAFC;
-  --text-secondary:    #CBD5E1;
-  --text-muted:        #94A3B8;
+  /* Base palette — Carbon & Smoked Graphite */
+  --bg-base:           #111215;
+  --text-primary:      #F4F4F5;
+  --text-secondary:    #A1A1AA;
+  --text-muted:        #71717A;
 
-  /* Accent palette */
-  --accent-cyan:       #38BDF8;
-  --accent-blue:       #3B82F6;
-  --accent-violet:     #A78BFA;
-  --accent-emerald:    #34D399;
-  --accent-amber:      #FBBF24;
-  --accent-rose:       #FB7185;
+  /* Accent palette — Executive Monochrome + Athletic Emerald */
+  --accent-cyan:       #10B981;
+  --accent-blue:       #E4E4E7;
+  --accent-violet:     #6366F1;
+  --accent-emerald:    #10B981;
+  --accent-amber:      #F59E0B;
+  --accent-rose:       #EF4444;
 
-  /* iOS 26 Liquid Glass material (Dark — 3-tier elevation) */
-  --glass-bg:          rgba(30, 41, 59, 0.62);
-  --glass-bg-elevated: rgba(51, 65, 85, 0.55);
-  --glass-fill:        rgba(30, 41, 59, 0.62);
-  --glass-fill-hover:  rgba(51, 65, 85, 0.68);
-  --glass-border:      rgba(255, 255, 255, 0.12);
-  --glass-border-top:  rgba(255, 255, 255, 0.18);
-  --glass-shadow:      0 12px 32px -8px rgba(0, 0, 0, 0.45);
-  --glass-inset:       inset 0 1px 0 0 rgba(255, 255, 255, 0.18);
-  --glass-blur:        blur(22px) saturate(160%);
-  --glass-blur-light:  blur(18px) saturate(155%);
+  /* Liquid Glass material (Dark — Carbon & Graphite) */
+  --glass-bg:          rgba(28, 31, 38, 0.78);
+  --glass-bg-elevated: rgba(39, 42, 51, 0.72);
+  --glass-nav:         rgba(22, 24, 29, 0.85);
+  --glass-fill:        rgba(28, 31, 38, 0.78);
+  --glass-fill-hover:  rgba(39, 42, 51, 0.84);
+  --glass-border:      rgba(255, 255, 255, 0.08);
+  --glass-border-top:  rgba(255, 255, 255, 0.11);
+  --glass-shadow:      0 8px 24px -6px rgba(0, 0, 0, 0.45);
+  --glass-inset:       inset 0 1px 0 0 rgba(255, 255, 255, 0.09);
+  --glass-blur:        blur(20px);
+  --glass-blur-light:  blur(20px);
 
   /* Surface tokens */
-  --sidebar-bg:        rgba(15, 23, 42, 0.72);
-  --topbar-bg:         rgba(15, 23, 42, 0.68);
-  --modal-bg:          rgba(30, 41, 59, 0.88);
-  --toast-bg:          rgba(30, 41, 59, 0.94);
-  --field-bg:          rgba(15, 23, 42, 0.65);
-  --field-border:      rgba(148, 163, 184, 0.25);
-  --option-bg:         #0F172A;
-  --divider-subtle:    rgba(255, 255, 255, 0.1);
-  --table-row-hover:   rgba(51, 65, 85, 0.45);
-  --refraction-sheen:  linear-gradient(135deg, rgba(255,255,255,0.12) 0%, rgba(56,189,248,0.06) 35%, transparent 65%, rgba(167,139,250,0.08) 100%);
+  --sidebar-bg:        rgba(22, 24, 29, 0.85);
+  --topbar-bg:         rgba(22, 24, 29, 0.85);
+  --modal-bg:          rgba(39, 42, 51, 0.92);
+  --toast-bg:          rgba(24, 26, 31, 0.96);
+  --field-bg:          #14161B;
+  --field-border:      rgba(255, 255, 255, 0.12);
+  --option-bg:         #181A1F;
+  --divider-subtle:    rgba(255, 255, 255, 0.07);
+  --table-row-hover:   rgba(255, 255, 255, 0.04);
+  --refraction-sheen:  linear-gradient(135deg, rgba(255,255,255,0.04) 0%, transparent 60%);
 
   /* iPhone squircle & capsule scale */
   --r-sm:  12px;
@@ -107,10 +108,7 @@ html, body {
   height: 100%;
   overflow: hidden;
   background-color: var(--bg-base);
-  background-image:
-    radial-gradient(ellipse 75% 55% at 15% 10%, rgba(14, 165, 233, 0.08), transparent 65%),
-    radial-gradient(ellipse 65% 55% at 85% 85%, rgba(99, 102, 241, 0.07), transparent 65%),
-    linear-gradient(160deg, #0B1120 0%, #0F172A 100%);
+  background-image: none;
   color: var(--text-primary);
   font-family: 'Cairo', 'Segoe UI', system-ui, sans-serif;
   line-height: 1.65;
@@ -128,6 +126,7 @@ html, body {
 }
 
 .orb {
+  display: none;
   position: absolute;
   border-radius: 50%;
   filter: blur(100px);
@@ -316,9 +315,8 @@ html, body {
   width: 3px;
   height: 60%;
   border-radius: 2px 0 0 2px;
-  background: var(--accent-cyan);
+  background: #10B981;
   transition: transform 0.3s var(--ease-spring);
-  box-shadow: 0 0 10px var(--accent-cyan);
 }
 
 .nav-icon {
@@ -339,10 +337,10 @@ html, body {
 }
 
 .nav-item.active {
-  background: rgba(56, 189, 248, 0.14);
-  border: 1px solid rgba(56, 189, 248, 0.35);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 14px rgba(14, 165, 233, 0.12);
-  color: var(--accent-cyan);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: none;
+  color: #F4F4F5;
   font-weight: 600;
 }
 
@@ -567,16 +565,16 @@ html, body {
   border-radius: var(--r-sm);
 }
 
-/* Primary accent */
+/* Primary accent — Athletic Emerald */
 .glass-btn-primary {
-  border-color: rgba(59, 130, 246, 0.4);
-  background: rgba(59, 130, 246, 0.14);
-  color: #93c5fd;
+  border-color: rgba(16, 185, 129, 0.45);
+  background: #10B981;
+  color: #FFFFFF;
 }
 .glass-btn-primary:hover {
-  background: rgba(59, 130, 246, 0.24);
-  color: #bfdbfe;
-  box-shadow: 0 0 24px rgba(59, 130, 246, 0.25), var(--glass-inset);
+  background: #059669;
+  color: #FFFFFF;
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.25), var(--glass-inset);
 }
 
 /* AI CTA */
@@ -657,9 +655,10 @@ html, body {
 }
 
 .stat-card:hover {
-  transform: translateY(-3px);
-  border-color: rgba(56, 189, 248, 0.35);
-  box-shadow: var(--glass-inset), 0 0 22px rgba(56, 189, 248, 0.1), 0 16px 36px -8px rgba(0, 0, 0, 0.5);
+  transform: translateY(-2px);
+  background: var(--glass-fill-hover);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: var(--glass-inset), var(--glass-shadow);
 }
 
 .stat-cyan::before  { background: var(--accent-cyan); box-shadow: 0 0 12px var(--accent-cyan); }
@@ -823,21 +822,21 @@ html, body {
 }
 
 .badge-active {
-  background: rgba(16, 185, 129, 0.16);
+  background: rgba(16, 185, 129, 0.14);
   color: #34D399;
-  border: 1px solid rgba(52, 211, 153, 0.35);
+  border: 1px solid rgba(16, 185, 129, 0.28);
 }
 
 .badge-warning {
-  background: rgba(245, 158, 11, 0.16);
+  background: rgba(245, 158, 11, 0.14);
   color: #FBBF24;
-  border: 1px solid rgba(251, 191, 36, 0.35);
+  border: 1px solid rgba(245, 158, 11, 0.28);
 }
 
 .badge-expired {
-  background: rgba(244, 63, 94, 0.16);
-  color: #FDA4AF;
-  border: 1px solid rgba(251, 113, 133, 0.35);
+  background: rgba(239, 68, 68, 0.14);
+  color: #F87171;
+  border: 1px solid rgba(239, 68, 68, 0.28);
 }
 
 /* ─── 14. QUICK ACTIONS ─── */
@@ -1204,17 +1203,17 @@ html, body {
 }
 .glass-field:focus,
 .glass-field:focus-visible {
-  border-color: var(--accent-cyan);
-  background: rgba(30, 41, 59, 0.85);
-  color: #F8FAFC;
-  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.25);
+  border-color: rgba(255, 255, 255, 0.35);
+  background: #14161B;
+  color: #F4F4F5;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.06);
 }
 input:-webkit-autofill,
 input:-webkit-autofill:hover,
 input:-webkit-autofill:focus {
-  -webkit-box-shadow: 0 0 0 1000px rgba(30, 41, 59, 0.95) inset;
-  -webkit-text-fill-color: #F8FAFC;
-  caret-color: #F8FAFC;
+  -webkit-box-shadow: 0 0 0 1000px #14161B inset;
+  -webkit-text-fill-color: #F4F4F5;
+  caret-color: #F4F4F5;
   transition: background-color 5000s ease-in-out 0s;
 }
 .glass-field::placeholder { color: var(--text-muted); }
@@ -1428,6 +1427,7 @@ input:-webkit-autofill:focus {
   color: var(--text-primary);
 }
 [data-theme="light"] .orb {
+  display: block;
   opacity: 0.55;
   filter: blur(95px);
 }
