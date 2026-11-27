@@ -51,7 +51,16 @@ function hideLoginOverlay() {
   setTimeout(() => overlay?.classList.add('hidden'), 260);
 }
 
-export function initAuth(onAuthenticated) {
+export function forceSessionExpiredLogout() {
+  _currentUser = null;
+  applyRolePermissions(null);
+  document.getElementById('privacy-lock-overlay')?.classList.add('hidden');
+  document.querySelector('.nav-item[data-view="dashboard"]')?.click();
+  showLoginOverlay();
+  showToast('warning', t('session_expired_title'), t('session_expired_msg'));
+}
+
+export async function initAuth(onAuthenticated) {
   if (_authBound) return;
   _authBound = true;
 
@@ -100,7 +109,7 @@ export function initAuth(onAuthenticated) {
       applyRolePermissions(_currentUser);
       hideLoginOverlay();
       if (typeof onAuthenticated === 'function') {
-        await onAuthenticated(_currentUser);
+        await onAuthenticated(_currentUser, res.session || {});
       }
     } catch {
       if (errEl) {
@@ -118,16 +127,11 @@ export function initAuth(onAuthenticated) {
     } catch {}
     _currentUser = null;
     applyRolePermissions(null);
+    document.getElementById('privacy-lock-overlay')?.classList.add('hidden');
+    window.dispatchEvent(new CustomEvent('session-ended'));
     // Switch back to dashboard view cleanly before showing login
     document.querySelector('.nav-item[data-view="dashboard"]')?.click();
-    window.addEventListener('lang-changed', () => {
-    if (_currentUser) applyRolePermissions(_currentUser);
-    if (!document.getElementById('view-team')?.classList.contains('hidden') && isAdmin()) {
-      loadUsers();
-    }
-  });
-
-  showLoginOverlay();
+    showLoginOverlay();
   });
 
   window.addEventListener('lang-changed', () => {
@@ -136,6 +140,24 @@ export function initAuth(onAuthenticated) {
       loadUsers();
     }
   });
+
+  try {
+    const restored = await window.gymAPI.restoreSession?.();
+    if (restored?.restored && restored?.user) {
+      _currentUser = restored.user;
+      applyRolePermissions(_currentUser);
+      hideLoginOverlay();
+      if (typeof onAuthenticated === 'function') {
+        await onAuthenticated(_currentUser, {
+          expiresAt: restored.expiresAt,
+          idleLockMinutes: restored.idleLockMinutes,
+          reopenBehavior: restored.reopenBehavior,
+          isRestored: true,
+        });
+      }
+      return;
+    }
+  } catch {}
 
   showLoginOverlay();
 }

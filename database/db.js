@@ -229,6 +229,10 @@ function initDatabase(customPath) {
     day_pass_price: '200',
     cooldown_hours: '24',
     voice_enabled: '1',
+    sound_fx_enabled: '1',
+    session_duration_minutes: '480',
+    idle_lock_minutes: '10',
+    reopen_behavior: 'direct',
     enable_session_tracking: '0',
     default_monthly_sessions: '12',
     session_packages: JSON.stringify([

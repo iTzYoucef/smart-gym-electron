@@ -5,6 +5,7 @@ import { openModal, closeModal, showToast, renderAvatarHtml, unwrapIpc } from '.
 import { isAdmin } from './auth.js';
 import { t, getDateLocale, translatePlanName } from './i18n.js';
 import { svgIcon } from './icons.js';
+import { SoundFX } from './sounds.js';
 
 let _logRefreshTimer = null;
 let _inputsBound     = false;
@@ -71,19 +72,30 @@ export async function processCheckin(barcode, options = {}) {
   }
 
   if (result.success) {
+    const sub = result.subscription || {};
+    const hasDebt = Number(sub.amount_due || 0) > 0;
+    const sessOn = window.__gymSettings?.enable_session_tracking === '1';
+    const lowSessions = sessOn && sub.sessions_total !== null && sub.sessions_total !== undefined && Number(sub.sessions_remaining ?? 99) <= 2;
+    const expiringSoon = Number(result.days_remaining ?? 99) <= 3;
+
+    if (hasDebt || lowSessions || expiringSoon) {
+      SoundFX.playWarning();
+    } else {
+      SoundFX.playSuccess();
+    }
     showCheckinSuccess(result.member, result.days_remaining, result.subscription, result.door, result.is_override);
     refreshHardwareBadge();
     if (!document.getElementById('view-attendance')?.classList.contains('hidden')) {
       await loadTodayLog();
     }
   } else if (result.error === 'cooldown') {
-    playAlertBeep();
+    SoundFX.playError();
     showCheckinCooldownWarning(result);
   } else if (result.error === 'no_sessions') {
-    playAlertBeep();
+    SoundFX.playError();
     showCheckinNoSessionsWarning(result);
   } else {
-    playAlertBeep();
+    SoundFX.playError();
     showCheckinError(result.error, result.member);
   }
 }
@@ -154,6 +166,7 @@ function showCheckinSuccess(member, days, sub, door = null, isOverride = false) 
     try {
       const res = await window.gymAPI.settleSubscriptionDebt(sub.id);
       if (res?.changes > 0) {
+        SoundFX.playSuccess();
         const bar = document.getElementById('checkin-debt-bar');
         if (bar) bar.innerHTML = `<span class="badge badge-active">${svgIcon('check', 12)} ${t('checkin_debt_cleared')}</span>`;
         showToast('success', t('toast_success'), t('msg_debt_settled'));
@@ -371,29 +384,9 @@ async function loadTodayLog() {
   }
 }
 
-// ─── Web Audio alert beep ─────────────────────────────────────────────────────
+// ─── Web Audio alert beep (delegates to SoundFX) ─────────────────────────────
 function playAlertBeep() {
-  try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const playTone = (freq, start, dur, type = 'sawtooth') => {
-      const osc  = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, start);
-      gain.gain.setValueAtTime(0.18, start);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
-      osc.start(start);
-      osc.stop(start + dur + 0.01);
-    };
-    const t = ctx.currentTime;
-    playTone(500, t,        0.18);
-    playTone(380, t + 0.22, 0.18);
-    playTone(240, t + 0.44, 0.28);
-  } catch (e) {
-    // AudioContext may be blocked; ignore silently
-  }
+  SoundFX.playError();
 }
 
 function escHtml(v) {
@@ -550,9 +543,11 @@ export function openDayPassModal() {
     try {
       const res = await window.gymAPI.recordDayPass(data);
       if (res?.success === false) {
+        SoundFX.playError();
         showToast('error', t('toast_error'), t('toast_error'));
         return;
       }
+      SoundFX.playSuccess();
       closeModal();
       speakEnglish('Welcome');
       await refreshHardwareBadge();

@@ -2,16 +2,17 @@
 // Orchestrator: navigation, modal system, toast system, module initialization
 
 import { initDashboard, refreshDashboard, initAnalytics } from './dashboard.js';
-import { initMembers }    from './members.js';
+import { initMembers, openMemberModal } from './members.js';
 import { initSubscriptions, openSubModal } from './subscriptions.js';
 import { initAttendance, destroyAttendance, bindTopbarBarcode, openHardwareSettingsModal, refreshHardwareBadge, openDayPassModal } from './attendance.js';
 import { initAiCoach, refreshApiKeyBadge } from './aiCoach.js';
 import { initPos } from './pos.js';
-import { initAuth, initTeamView } from './auth.js';
+import { initAuth, initTeamView, getAuthUser, forceSessionExpiredLogout } from './auth.js';
 import { initAuditView } from './audit.js';
 import { initSettings, hydrateSettingsFromServer, hydratePublicBranding, applySavedVisualPrefs } from './settings.js';
 import { t, applyStaticTranslations, toggleLang, getLang } from './i18n.js';
 import { svgIcon } from './icons.js';
+import { SoundFX } from './sounds.js';
 
 // ═══════════════════════════════════════════════════════════
 // VIEW METADATA
@@ -344,8 +345,18 @@ function setupGlobalEvents() {
   });
   document.getElementById('btn-hardware-settings')?.addEventListener('click', openHardwareSettingsModal);
   document.getElementById('btn-day-pass')?.addEventListener('click', openDayPassModal);
+  document.getElementById('btn-open-kiosk')?.addEventListener('click', () => {
+    window.gymAPI?.openKiosk?.();
+  });
+  document.getElementById('btn-lock-screen')?.addEventListener('click', openPrivacyLock);
+  bindPrivacyLockEvents();
 
   document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      openPrivacyLock();
+      return;
+    }
     if (e.key === 'Escape') { closeModal(); return; }
 
     const tag = document.activeElement?.tagName;
@@ -361,8 +372,24 @@ function setupGlobalEvents() {
 
     if (e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
       e.preventDefault();
-      const map = { '1': 'members', '2': 'subscriptions', '3': 'attendance', '4': 'ai-coach' };
+      if (!getAuthUser()) return;
+      if (e.key === '1') { openMemberModal(null); return; }
+      if (e.key === '2') { openSubModal(); return; }
+      const map = { '3': 'attendance', '4': 'ai-coach' };
       document.querySelector(`.nav-item[data-view="${map[e.key]}"]`)?.click();
+    }
+  });
+
+  document.querySelectorAll('[data-quick-action]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (btn.dataset.quickAction === 'add-member') openMemberModal(null);
+      else if (btn.dataset.quickAction === 'add-sub') openSubModal();
+    });
+  });
+
+  window.addEventListener('dashboard-refresh-needed', () => {
+    if (!document.getElementById('view-dashboard')?.classList.contains('hidden')) {
+      refreshDashboard();
     }
   });
 
@@ -376,6 +403,111 @@ function setupGlobalEvents() {
   // Global listener so Renew buttons on Dashboard can open the subscription modal directly
   document.addEventListener('open-add-sub', (e) => {
     openSubModal(e.detail.member_id, e.detail.member_name);
+  });
+}
+
+// ═══════════════════════════════════════════════════════════
+// QUICK RECEPTION LOCK / PRIVACY MODE (Ctrl+L)
+// ═══════════════════════════════════════════════════════════
+let _lockClockTimer = null;
+
+function openPrivacyLock() {
+  const overlay = document.getElementById('privacy-lock-overlay');
+  if (!overlay) return;
+  const loginOverlay = document.getElementById('login-overlay');
+  if (loginOverlay && !loginOverlay.classList.contains('hidden')) return;
+  SoundFX.playClick();
+
+  const brandName = window.__gymSettings?.gym_name || 'Smart Gym';
+  const brandLogo = window.__gymSettings?.gym_logo || '';
+  const nameEl = document.getElementById('lock-gym-name');
+  const logoEl = document.getElementById('lock-gym-logo');
+  const userEl = document.getElementById('lock-user-name');
+  if (nameEl) nameEl.textContent = brandName;
+  if (logoEl) {
+    if (brandLogo) logoEl.innerHTML = `<img src="${brandLogo}" alt="Logo" />`;
+    else logoEl.textContent = brandName.slice(0, 2).toUpperCase();
+  }
+  if (userEl) userEl.textContent = document.getElementById('user-display-name')?.textContent || '—';
+
+  const pwInp = document.getElementById('lock-password-input');
+  const errEl = document.getElementById('lock-error');
+  const scanInp = document.getElementById('lock-barcode-input');
+  if (pwInp) pwInp.value = '';
+  if (errEl) errEl.classList.add('hidden');
+  overlay.classList.remove('hidden');
+
+  const tick = () => {
+    const lt = document.getElementById('lock-live-time');
+    if (lt) lt.textContent = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+  };
+  tick();
+  clearInterval(_lockClockTimer);
+  _lockClockTimer = setInterval(tick, 1000);
+
+  setTimeout(() => scanInp?.focus(), 60);
+}
+
+function closePrivacyLock() {
+  const overlay = document.getElementById('privacy-lock-overlay');
+  if (overlay) overlay.classList.add('hidden');
+  clearInterval(_lockClockTimer);
+  _lockClockTimer = null;
+  resetIdleTimer();
+}
+
+function bindPrivacyLockEvents() {
+  const form = document.getElementById('lock-unlock-form');
+  const pwInp = document.getElementById('lock-password-input');
+  const errEl = document.getElementById('lock-error');
+  const scanInp = document.getElementById('lock-barcode-input');
+  const fbEl = document.getElementById('lock-scan-feedback');
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pw = pwInp?.value || '';
+    if (!pw) return;
+    errEl?.classList.add('hidden');
+    try {
+      const res = unwrapIpc(await window.gymAPI.verifyCurrentPassword(pw), { valid: false });
+      if (res?.valid) {
+        SoundFX.playClick();
+        closePrivacyLock();
+      } else if (errEl) {
+        SoundFX.playError();
+        errEl.textContent = t('lock_err_invalid');
+        errEl.classList.remove('hidden');
+        pwInp?.select();
+      }
+    } catch {
+      if (errEl) {
+        errEl.textContent = t('lock_err_invalid');
+        errEl.classList.remove('hidden');
+      }
+    }
+  });
+
+  // Hidden / auto-focused Barcode/NFC listener while locked (never exposes financial data or overrides)
+  scanInp?.addEventListener('keydown', async (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const code = scanInp.value.trim();
+    scanInp.value = '';
+    if (!code) return;
+    try {
+      const res = await window.gymAPI.checkIn(code, {});
+      if (fbEl) {
+        fbEl.classList.remove('hidden', 'ok', 'err');
+        if (res?.success) {
+          fbEl.classList.add('ok');
+          fbEl.textContent = `${res.member?.full_name || code} — ${t('checkin_success_label')}`;
+        } else {
+          fbEl.classList.add('err');
+          fbEl.textContent = t('err_denied_title');
+        }
+        setTimeout(() => fbEl.classList.add('hidden'), 3500);
+      }
+    } catch {}
   });
 }
 
@@ -394,9 +526,68 @@ document.addEventListener('DOMContentLoaded', async () => {
   await hydratePublicBranding();
   await refreshApiKeyBadge();
   await refreshHardwareBadge();
-  initAuth(async () => {
+// ═══════════════════════════════════════════════════════════
+// SMART SESSION EXPIRY & INACTIVITY AUTO-LOCK
+// ═══════════════════════════════════════════════════════════
+let _sessionExpiresAt = null;
+let _sessionCheckTimer = null;
+let _idleLockTimer = null;
+let _idleEventsBound = false;
+
+function resetIdleTimer() {
+  clearTimeout(_idleLockTimer);
+  _idleLockTimer = null;
+  if (!getAuthUser()) return;
+  const lockOverlay = document.getElementById('privacy-lock-overlay');
+  if (lockOverlay && !lockOverlay.classList.contains('hidden')) return;
+
+  const idleMin = Math.max(0, parseInt(window.__gymSettings?.idle_lock_minutes ?? '10', 10) || 0);
+  if (idleMin > 0) {
+    _idleLockTimer = setTimeout(() => {
+      if (getAuthUser()) openPrivacyLock();
+    }, idleMin * 60 * 1000);
+  }
+}
+
+function startSessionMonitors(sessionInfo = {}) {
+  _sessionExpiresAt = sessionInfo?.expiresAt || null;
+  clearInterval(_sessionCheckTimer);
+  _sessionCheckTimer = setInterval(async () => {
+    if (!getAuthUser() || !_sessionExpiresAt) return;
+    if (Date.now() >= _sessionExpiresAt) {
+      stopSessionMonitors();
+      try { await window.gymAPI.expireSession(); } catch {}
+      forceSessionExpiredLogout();
+    }
+  }, 30000);
+
+  if (!_idleEventsBound) {
+    _idleEventsBound = true;
+    ['mousemove', 'keydown', 'click', 'scroll'].forEach((ev) => {
+      window.addEventListener(ev, resetIdleTimer, { passive: true });
+    });
+    window.addEventListener('session-settings-updated', resetIdleTimer);
+    window.addEventListener('session-ended', stopSessionMonitors);
+  }
+  resetIdleTimer();
+}
+
+function stopSessionMonitors() {
+  _sessionExpiresAt = null;
+  clearInterval(_sessionCheckTimer);
+  clearTimeout(_idleLockTimer);
+  _sessionCheckTimer = null;
+  _idleLockTimer = null;
+}
+
+  initAuth(async (_user, sessionInfo = {}) => {
     await hydrateSettingsFromServer();
     await initDashboard();
-    setTimeout(() => document.getElementById('barcode-quick-scan')?.focus(), 120);
+    startSessionMonitors(sessionInfo);
+    if (sessionInfo?.isRestored && sessionInfo?.reopenBehavior === 'password_only') {
+      openPrivacyLock();
+    } else {
+      setTimeout(() => document.getElementById('barcode-quick-scan')?.focus(), 120);
+    }
   });
 });

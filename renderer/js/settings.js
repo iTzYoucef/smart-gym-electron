@@ -5,20 +5,43 @@ import { showToast, confirmDialog, unwrapIpc, applyTheme, getSavedTheme } from '
 import { isAdmin } from './auth.js';
 import { t, setLang, getLang } from './i18n.js';
 import { svgIcon } from './icons.js';
+import { SoundFX } from './sounds.js';
 
 let _bound = false;
 let _pendingLogoDataUrl = null;
 
+function hexToRgb(hex) {
+  const clean = String(hex || '').replace('#', '').trim();
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return [16, 185, 129];
+  return [
+    parseInt(full.slice(0, 2), 16),
+    parseInt(full.slice(2, 4), 16),
+    parseInt(full.slice(4, 6), 16),
+  ];
+}
+
 export function applyAccentColor(color) {
-  const cleaned = String(color || '#22d3ee').trim();
+  const cleaned = /^#[0-9a-fA-F]{3,6}$/.test(String(color || '').trim())
+    ? String(color).trim()
+    : '#10b981';
+  const [r, g, b] = hexToRgb(cleaned);
   const root = document.documentElement;
   root.style.setProperty('--accent-color', cleaned);
   root.style.setProperty('--accent-cyan', cleaned);
+  root.style.setProperty('--accent-rgb', `${r}, ${g}, ${b}`);
+  root.style.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b}, 0.16)`);
+  root.style.setProperty('--accent-border', `rgba(${r}, ${g}, ${b}, 0.42)`);
+  root.style.setProperty('--accent-glow', `rgba(${r}, ${g}, ${b}, 0.28)`);
   try { localStorage.setItem('smartgym-accent', cleaned); } catch {}
 
   document.querySelectorAll('.accent-swatch').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.color?.toLowerCase() === cleaned.toLowerCase());
   });
+  const customPicker = document.getElementById('set-accent-custom');
+  if (customPicker && customPicker.value.toLowerCase() !== cleaned.toLowerCase()) {
+    customPicker.value = cleaned;
+  }
   window.dispatchEvent(new CustomEvent('theme-changed'));
 }
 
@@ -75,6 +98,7 @@ export async function hydrateSettingsFromServer() {
     const data = unwrapIpc(await window.gymAPI.getAllSettings(), {});
     if (data.accent_color) applyAccentColor(data.accent_color);
     if (data.glass_intensity) applyGlassIntensity(data.glass_intensity);
+    if (data.sound_fx_enabled !== undefined) SoundFX.setEnabled(data.sound_fx_enabled !== '0');
     applyGymBranding(data);
     return data;
   } catch {
@@ -127,6 +151,13 @@ function populateSettingsForm(data) {
 
   const voiceEl = document.getElementById('set-voice-enabled');
   if (voiceEl) voiceEl.checked = data.voice_enabled !== '0';
+
+  const soundEl = document.getElementById('set-sound-fx');
+  if (soundEl) soundEl.checked = data.sound_fx_enabled !== '0';
+
+  setVal('set-session-duration', data.session_duration_minutes ?? '480');
+  setVal('set-idle-lock', data.idle_lock_minutes ?? '10');
+  setVal('set-reopen-behavior', data.reopen_behavior || 'direct');
 
 const DEFAULT_SESSION_PACKAGES = [
   { sessions: 12, price: 1500 },
@@ -202,11 +233,17 @@ function bindSettingsEvents() {
     });
   });
 
-  // Accent swatches
+  // Accent swatches + custom color picker
   document.getElementById('set-accent-swatches')?.addEventListener('click', async (e) => {
     const swatch = e.target.closest('.accent-swatch');
     if (!swatch) return;
     const color = swatch.dataset.color;
+    applyAccentColor(color);
+    try { await window.gymAPI.saveSettingsBatch({ accent_color: color }); } catch {}
+  });
+
+  document.getElementById('set-accent-custom')?.addEventListener('change', async (e) => {
+    const color = e.target.value;
     applyAccentColor(color);
     try { await window.gymAPI.saveSettingsBatch({ accent_color: color }); } catch {}
   });
@@ -254,6 +291,14 @@ function bindSettingsEvents() {
     document.getElementById('set-session-packages-wrap')?.classList.toggle('hidden', !e.target.checked);
   });
 
+  document.getElementById('set-sound-fx')?.addEventListener('change', (e) => {
+    SoundFX.setEnabled(e.target.checked);
+  });
+
+  document.getElementById('btn-test-sound-fx')?.addEventListener('click', () => {
+    SoundFX.playSuccess(true);
+  });
+
   // Section B: Branding & Access Rules Save
   document.getElementById('settings-branding-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -275,6 +320,7 @@ function bindSettingsEvents() {
       day_pass_price: document.getElementById('set-daypass-price')?.value || '200',
       cooldown_hours: document.getElementById('set-cooldown-hours')?.value || '24',
       voice_enabled: document.getElementById('set-voice-enabled')?.checked ? '1' : '0',
+      sound_fx_enabled: document.getElementById('set-sound-fx')?.checked ? '1' : '0',
       enable_session_tracking: document.getElementById('set-enable-sessions')?.checked ? '1' : '0',
       default_monthly_sessions: String(packages[0].sessions),
       session_packages: JSON.stringify(packages),
@@ -283,6 +329,28 @@ function bindSettingsEvents() {
       const res = await window.gymAPI.saveSettingsBatch(patch);
       if (res?.success) {
         applyGymBranding(patch);
+        showToast('success', t('toast_saved'), t('msg_settings_saved'));
+      } else {
+        showToast('error', t('toast_error'), t('toast_error'));
+      }
+    } catch {
+      showToast('error', t('toast_error'), t('toast_error'));
+    }
+  });
+
+  // Session & Auto-Lock Settings Save
+  document.getElementById('settings-session-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const patch = {
+      session_duration_minutes: document.getElementById('set-session-duration')?.value ?? '480',
+      idle_lock_minutes: document.getElementById('set-idle-lock')?.value ?? '10',
+      reopen_behavior: document.getElementById('set-reopen-behavior')?.value || 'direct',
+    };
+    try {
+      const res = await window.gymAPI.saveSettingsBatch(patch);
+      if (res?.success) {
+        applyGymBranding(patch);
+        window.dispatchEvent(new CustomEvent('session-settings-updated', { detail: patch }));
         showToast('success', t('toast_saved'), t('msg_settings_saved'));
       } else {
         showToast('error', t('toast_error'), t('toast_error'));

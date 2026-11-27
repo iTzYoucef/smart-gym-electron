@@ -5,6 +5,7 @@ import { processCheckin } from './attendance.js';
 import { isAdmin } from './auth.js';
 import { t, getLang } from './i18n.js';
 import { svgIcon } from './icons.js';
+import { renderQrToCanvas } from './qr.js';
 
 function getGoalsMap() {
   return {
@@ -175,6 +176,7 @@ function bindRowActions() {
         if (res?.changes > 0) {
           showToast('success', t('toast_deleted'), t('msg_member_deleted', { name }));
           await loadMembers(document.getElementById('members-search-input')?.value || '');
+      window.dispatchEvent(new CustomEvent('dashboard-refresh-needed'));
         }
       } catch {
         showToast('error', t('toast_error'), t('toast_error'));
@@ -442,6 +444,7 @@ export function openMemberModal(member = null) {
         isEdit ? t('msg_member_updated', { name: data.full_name }) : t('msg_member_added', { name: data.full_name, barcode: result.barcode })
       );
       await loadMembers(document.getElementById('members-search-input')?.value || '');
+      window.dispatchEvent(new CustomEvent('dashboard-refresh-needed'));
     } catch (err) {
       console.error('Failed to save member:', err);
       showToast('error', t('toast_error'), t('toast_error'));
@@ -503,6 +506,9 @@ export async function openMemberDetailsModal(member) {
             </div>
           </div>
         </div>
+        <button type="button" class="glass-btn glass-btn-sm glass-btn-primary" id="btn-open-qr-pass">
+          ${t('btn_digital_qr_pass')}
+        </button>
       </div>
 
       <!-- Weight Progression Chart + AI Adjust -->
@@ -533,6 +539,7 @@ export async function openMemberDetailsModal(member) {
   `;
 
   openModal(t('member_details_title', { name: member.full_name }), html);
+  document.getElementById('btn-open-qr-pass')?.addEventListener('click', () => openDigitalQrPassModal(member));
 
   const onDetailsClosed = () => {
     if (_progressChart) {
@@ -626,6 +633,7 @@ export async function openMemberDetailsModal(member) {
       e.target.notes.value = '';
       showToast('success', t('toast_saved'), t('msg_log_added'));
       await loadMembers(document.getElementById('members-search-input')?.value || '');
+      window.dispatchEvent(new CustomEvent('dashboard-refresh-needed'));
     } catch {
       showToast('error', t('toast_error'), t('toast_error'));
     }
@@ -662,5 +670,94 @@ export async function openMemberDetailsModal(member) {
       btn.disabled = false;
       btn.innerHTML = `${svgIcon('sparkles', 13)} AI Adjust Plan`;
     }
+  });
+}
+
+// ─── Apple-Wallet-Style Digital QR Pass ──────────────────────────────────────
+function openDigitalQrPassModal(member) {
+  const gymName = window.__gymSettings?.gym_name || 'Smart Gym';
+  const gymLogo = window.__gymSettings?.gym_logo || '';
+  const expiry = member.sub_end_date || '—';
+
+  const html = `
+    <div class="qr-pass-modal">
+      <div class="digital-pass-card" id="digital-pass-card">
+        <div class="digital-pass-header">
+          <div class="digital-pass-brand">
+            ${gymLogo ? `<img class="digital-pass-logo" src="${gymLogo}" alt="Logo" />` : `<span class="digital-pass-logo-fallback">${escHtml(gymName.slice(0, 2).toUpperCase())}</span>`}
+            <strong>${escHtml(gymName)}</strong>
+          </div>
+          <span class="badge badge-active">${t('qr_pass_badge')}</span>
+        </div>
+        <div class="digital-pass-member">
+          ${renderAvatarHtml(member.full_name, member.photo_path, `avatar-${avatarColor(member.id)}`, 'avatar-lg')}
+          <div>
+            <div class="digital-pass-name">${escHtml(member.full_name)}</div>
+            <div class="digital-pass-meta mono">ID: ${escHtml(member.barcode)}</div>
+            <div class="digital-pass-meta">${t('th_end')}: <strong class="num-ltr">${escHtml(expiry)}</strong></div>
+          </div>
+        </div>
+        <div class="digital-pass-qr-wrap">
+          <canvas id="member-qr-canvas"></canvas>
+          <div class="digital-pass-code mono">${escHtml(member.barcode)}</div>
+        </div>
+      </div>
+      <div class="modal-footer" style="margin-top:16px;">
+        <button type="button" class="glass-btn glass-btn-primary" id="btn-download-qr-pass">${t('btn_download_pass')}</button>
+        <button type="button" class="glass-btn" id="btn-wa-qr-pass">${t('btn_share_whatsapp')}</button>
+      </div>
+    </div>
+  `;
+
+  openModal(t('btn_digital_qr_pass'), html);
+  const qrCanvas = document.getElementById('member-qr-canvas');
+  renderQrToCanvas(qrCanvas, member.barcode, { size: 176 });
+
+  document.getElementById('btn-download-qr-pass')?.addEventListener('click', () => {
+    const out = document.createElement('canvas');
+    out.width = 440;
+    out.height = 560;
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = '#14161B';
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(12, 12, out.width - 24, out.height - 24);
+
+    ctx.fillStyle = '#10B981';
+    ctx.font = 'bold 20px Cairo, sans-serif';
+    ctx.fillText(gymName, 32, 54);
+
+    ctx.fillStyle = '#F4F4F5';
+    ctx.font = 'bold 24px Cairo, sans-serif';
+    ctx.fillText(String(member.full_name || ''), 32, 110);
+
+    ctx.fillStyle = '#A1A1AA';
+    ctx.font = '16px monospace';
+    ctx.fillText(`ID: ${member.barcode}`, 32, 144);
+    ctx.fillText(`EXP: ${expiry}`, 32, 172);
+
+    if (qrCanvas) {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(110, 210, 220, 220);
+      ctx.drawImage(qrCanvas, 122, 222, 196, 196);
+    }
+    ctx.fillStyle = '#E4E4E7';
+    ctx.font = 'bold 16px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(member.barcode || ''), out.width / 2, 466);
+
+    const a = document.createElement('a');
+    a.href = out.toDataURL('image/png');
+    a.download = `${member.barcode}-pass.png`;
+    a.click();
+    showToast('success', t('toast_saved'), t('msg_qr_downloaded'));
+  });
+
+  document.getElementById('btn-wa-qr-pass')?.addEventListener('click', () => {
+    const cleanPhone = String(member.phone || '').replace(/[^\d+]/g, '');
+    const text = encodeURIComponent(`${gymName}\n${member.full_name}\nID: ${member.barcode}\nEXP: ${expiry}`);
+    const url = cleanPhone ? `https://wa.me/${cleanPhone}?text=${text}` : `https://wa.me/?text=${text}`;
+    window.open(url, '_blank');
   });
 }

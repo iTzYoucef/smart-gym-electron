@@ -4,6 +4,7 @@ import { openModal, closeModal, showToast, confirmDialog, renderAvatarHtml, unwr
 import { isAdmin } from './auth.js';
 import { t, getLang, getDateLocale, translatePlanName } from './i18n.js';
 import { svgIcon } from './icons.js';
+import { SoundFX } from './sounds.js';
 
 function getPlans() {
   return [
@@ -151,6 +152,7 @@ function bindRowActions() {
         if (res?.changes > 0) {
           showToast('success', t('toast_success'), t('msg_sub_frozen'));
           await loadSubscriptions(_currentFilter);
+        window.dispatchEvent(new CustomEvent('dashboard-refresh-needed'));
         }
       } catch {
         showToast('error', t('toast_error'), t('toast_error'));
@@ -164,6 +166,7 @@ function bindRowActions() {
         if (res?.changes > 0) {
           showToast('success', t('toast_success'), t('msg_sub_unfrozen', { days: res.frozen_days, date: formatDate(res.new_end_date) }));
           await loadSubscriptions(_currentFilter);
+        window.dispatchEvent(new CustomEvent('dashboard-refresh-needed'));
         }
       } catch (err) {
         showToast('error', t('toast_error'), t('toast_error'));
@@ -176,8 +179,10 @@ function bindRowActions() {
       try {
         const res = await window.gymAPI.settleSubscriptionDebt(Number(settleBtn.dataset.id));
         if (res?.changes > 0) {
+          SoundFX.playSuccess();
           showToast('success', t('toast_success'), t('msg_debt_settled'));
           await loadSubscriptions(_currentFilter);
+        window.dispatchEvent(new CustomEvent('dashboard-refresh-needed'));
         }
       } catch {
         showToast('error', t('toast_error'), t('toast_error'));
@@ -199,6 +204,7 @@ function bindRowActions() {
         if (res?.changes > 0) {
           showToast('success', t('toast_deleted'), t('msg_sub_deleted'));
           await loadSubscriptions(_currentFilter);
+        window.dispatchEvent(new CustomEvent('dashboard-refresh-needed'));
         }
       } catch {
         showToast('error', t('toast_error'), t('toast_error'));
@@ -406,11 +412,13 @@ export async function openSubModal(preselectedMemberId = null) {
     try {
       const result = await window.gymAPI.addSubscription(data);
       if (result?.id) {
+        SoundFX.playSuccess();
         closeModal();
         const memberName = members.find((m) => m.id === Number(data.member_id))?.full_name || '';
         const dueNote = result.amount_due > 0 ? ` (${t('lbl_remaining_debt', { val: Number(result.amount_due).toLocaleString('en-US') })})` : '';
         showToast('success', t('toast_success'), t('msg_sub_activated', { name: memberName, date: formatDate(result.end_date) }) + dueNote);
         await loadSubscriptions(_currentFilter);
+        window.dispatchEvent(new CustomEvent('dashboard-refresh-needed'));
       } else {
         showToast('error', t('toast_error'), t('toast_error'));
       }

@@ -137,7 +137,7 @@
         </div>
         <div class="topbar-end">
           <div class="live-clock">
-            <span class="clock-time" id="live-time">00:00</span>
+            <span class="clock-time num-ltr" id="live-time">00:00</span>
             <span class="clock-date" id="live-date">—</span>
           </div>
           <button class="glass-btn glass-btn-daypass" id="btn-day-pass" title="دفع حصة واحدة وفتح البوابة" type="button">
@@ -153,6 +153,12 @@
               <span id="theme-toggle-label">فاتح</span>
             </button>
           </div>
+          <button class="glass-btn glass-btn-icon" id="btn-open-kiosk" data-i18n-title="btn_kiosk_title" title="شاشة المتدرب (Member Display)" type="button" aria-label="Member Display">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          </button>
+          <button class="glass-btn glass-btn-icon" id="btn-lock-screen" data-i18n-title="btn_lock_title" title="قفل الشاشة (Ctrl+L)" type="button" aria-label="Lock Screen">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </button>
           <button class="glass-btn glass-btn-icon" id="btn-hardware-settings" title="إعدادات قفل الباب والأجهزة (NFC / Arduino)" type="button" aria-label="إعدادات الأجهزة">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
           </button>
@@ -178,54 +184,105 @@
           <!-- KPI Row -->
           <div class="stats-grid">
             <article class="glass-card stat-card stat-cyan stat-clickable" data-kpi-nav="members" tabindex="0" role="button">
-              <div class="stat-icon-wrap"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
-              <div class="stat-body">
-                <span class="stat-label" data-i18n="kpi_active_members">الأعضاء النشطون</span>
-                <strong class="stat-value" id="stat-members">0</strong>
+              <div class="stat-card-main">
+                <div class="stat-icon-wrap"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
+                <div class="stat-body">
+                  <span class="stat-label" data-i18n="kpi_active_members">الأعضاء النشطون</span>
+                  <strong class="stat-value" id="stat-members">0</strong>
+                  <div class="stat-trend up" data-i18n="kpi_trend_active">نشط</div>
+                </div>
               </div>
-              <div class="stat-trend up" data-i18n="kpi_trend_active">نشط</div>
+              <div class="stat-sparkline" id="spark-members"></div>
             </article>
             <article class="glass-card stat-card stat-emerald stat-clickable hidden" data-admin-only="true" data-kpi-nav="analytics" tabindex="0" role="button">
-              <div class="stat-icon-wrap"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></div>
-              <div class="stat-body">
-                <div class="stat-label-row">
-                  <span class="stat-label" data-i18n="kpi_monthly_rev">إيرادات الشهر (الإجمالي)</span>
-                  <button type="button" class="privacy-eye-btn" id="btn-privacy-eye" title="إخفاء / إظهار المداخيل" aria-label="إخفاء أو إظهار المداخيل"><svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>
-                  <span class="stat-trend stat-trend-inline up" data-i18n="kpi_current_month">الشهر الحالي</span>
-                </div>
-                <strong class="stat-value stat-value-sm num-ltr" id="stat-revenue">0 DZD</strong>
-                <div class="stat-breakdown">
-                  <div class="stat-breakdown-row">
-                    <span class="stat-breakdown-label"><span class="breakdown-dot dot-subs"></span><span data-i18n="kpi_subs_rev">الاشتراكات:</span></span>
-                    <strong class="num-ltr" id="stat-revenue-subs">0 DZD</strong>
+              <div class="stat-card-main">
+                <div class="stat-icon-wrap"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></div>
+                <div class="stat-body">
+                  <div class="stat-label-row">
+                    <span class="stat-label" data-i18n="kpi_monthly_rev">إيرادات الشهر (الإجمالي)</span>
+                    <button type="button" class="privacy-eye-btn" id="btn-privacy-eye" title="إخفاء / إظهار المداخيل" aria-label="إخفاء أو إظهار المداخيل"><svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+                    <span class="stat-trend stat-trend-inline up" data-i18n="kpi_current_month">الشهر الحالي</span>
                   </div>
-                  <div class="stat-breakdown-row">
-                    <span class="stat-breakdown-label"><span class="breakdown-dot dot-pos"></span><span data-i18n="kpi_pos_rev">بيع المنتجات:</span></span>
-                    <strong class="num-ltr" id="stat-revenue-pos">0 DZD</strong>
+                  <strong class="stat-value stat-value-sm num-ltr" id="stat-revenue">0 DZD</strong>
+                  <div class="stat-breakdown">
+                    <div class="stat-breakdown-row">
+                      <span class="stat-breakdown-label"><span class="breakdown-dot dot-subs"></span><span data-i18n="kpi_subs_rev">الاشتراكات:</span></span>
+                      <strong class="num-ltr" id="stat-revenue-subs">0 DZD</strong>
+                    </div>
+                    <div class="stat-breakdown-row">
+                      <span class="stat-breakdown-label"><span class="breakdown-dot dot-pos"></span><span data-i18n="kpi_pos_rev">بيع المنتجات:</span></span>
+                      <strong class="num-ltr" id="stat-revenue-pos">0 DZD</strong>
+                    </div>
                   </div>
                 </div>
               </div>
+              <div class="stat-sparkline" id="spark-revenue"></div>
             </article>
             <article class="glass-card stat-card stat-blue stat-clickable" data-kpi-nav="attendance" tabindex="0" role="button">
-              <div class="stat-icon-wrap"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></div>
-              <div class="stat-body">
-                <span class="stat-label" data-i18n="kpi_today_checkin">حضور اليوم</span>
-                <strong class="stat-value" id="stat-attendance">0</strong>
+              <div class="stat-card-main">
+                <div class="stat-icon-wrap"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></div>
+                <div class="stat-body">
+                  <span class="stat-label" data-i18n="kpi_today_checkin">حضور اليوم</span>
+                  <strong class="stat-value" id="stat-attendance">0</strong>
+                  <div class="stat-trend neutral" id="stat-attendance-trend" data-i18n="kpi_today">اليوم</div>
+                </div>
               </div>
-              <div class="stat-trend neutral" id="stat-attendance-trend" data-i18n="kpi_today">اليوم</div>
+              <div class="stat-sparkline" id="spark-attendance"></div>
             </article>
             <article class="glass-card stat-card stat-violet stat-clickable" data-kpi-nav="subscriptions-expiring" tabindex="0" role="button">
-              <div class="stat-icon-wrap"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></div>
-              <div class="stat-body">
-                <span class="stat-label" data-i18n="kpi_expiring_soon">تنتهي خلال 3 أيام</span>
-                <strong class="stat-value" id="stat-expiring">0</strong>
+              <div class="stat-card-main">
+                <div class="stat-icon-wrap"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></div>
+                <div class="stat-body">
+                  <span class="stat-label" data-i18n="kpi_expiring_soon">تنتهي خلال 3 أيام</span>
+                  <strong class="stat-value" id="stat-expiring">0</strong>
+                  <div class="stat-trend down" data-i18n="kpi_alert">تنبيه</div>
+                </div>
               </div>
-              <div class="stat-trend down" data-i18n="kpi_alert">تنبيه</div>
+              <div class="stat-sparkline" id="spark-expiring"></div>
             </article>
           </div>
 
-          <!-- Expiration Alerts + Quick Actions & Recent Check-ins -->
+          <!-- Balanced 3-Column Workspace -->
           <div class="dash-grid-2col">
+            <div class="dash-col-right">
+              <div class="glass-panel panel-recent-checkins">
+                <div class="panel-header">
+                  <h3 class="panel-title" data-i18n="dash_recent_title">آخر المسجلين دخولاً اليوم</h3>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span class="panel-chip" id="dash-recent-count">0</span>
+                    <button type="button" class="glass-btn glass-btn-xs" data-nav-to="attendance" data-i18n="btn_view_all">عرض الكل</button>
+                  </div>
+                </div>
+                <div id="dash-recent-checkins-list" class="dash-recent-list"></div>
+              </div>
+
+              <div class="glass-panel panel-actions">
+                <div class="panel-header"><h3 class="panel-title" data-i18n="quick_actions_title">إجراءات سريعة</h3></div>
+                <div class="actions-grid">
+                  <button class="glass-btn glass-btn-action glass-btn-action-primary" type="button" data-nav-to="attendance">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+                    <span data-i18n="qa_checkin">تسجيل حضور</span>
+                    <kbd class="qa-kbd">F2</kbd>
+                  </button>
+                  <button class="glass-btn glass-btn-action glass-btn-action-primary" type="button" data-quick-action="add-sub">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
+                    <span data-i18n="qa_new_sub">اشتراك جديد</span>
+                    <kbd class="qa-kbd">Alt+2</kbd>
+                  </button>
+                  <button class="glass-btn glass-btn-action" type="button" data-quick-action="add-member">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                    <span data-i18n="qa_new_member">عضو جديد</span>
+                    <kbd class="qa-kbd">Alt+1</kbd>
+                  </button>
+                  <button class="glass-btn glass-btn-action glass-btn-ai" type="button" data-nav-to="ai-coach">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+                    <span data-i18n="qa_ai_coach">مدرب ذكي</span>
+                    <kbd class="qa-kbd">Alt+4</kbd>
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <div class="dash-col-left">
               <div class="glass-panel panel-alerts" id="panel-alerts">
                 <div class="panel-header">
@@ -233,38 +290,6 @@
                   <span class="today-count-badge badge-alert-count" id="expiry-alerts-count">0 تنبيه</span>
                 </div>
                 <div id="expiry-alerts-list" class="alerts-list"></div>
-              </div>
-            </div>
-
-            <div class="dash-col-right">
-              <div class="glass-panel panel-actions">
-                <div class="panel-header"><h3 class="panel-title" data-i18n="quick_actions_title">إجراءات سريعة</h3></div>
-                <div class="actions-grid">
-                  <button class="glass-btn glass-btn-action glass-btn-action-primary" type="button" data-nav-to="attendance">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-                    <span data-i18n="qa_checkin">تسجيل حضور</span>
-                  </button>
-                  <button class="glass-btn glass-btn-action glass-btn-action-primary" type="button" data-nav-to="subscriptions">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
-                    <span data-i18n="qa_new_sub">اشتراك جديد</span>
-                  </button>
-                  <button class="glass-btn glass-btn-action" type="button" data-nav-to="members">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                    <span data-i18n="qa_new_member">عضو جديد</span>
-                  </button>
-                  <button class="glass-btn glass-btn-action glass-btn-ai" type="button" data-nav-to="ai-coach">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-                    <span data-i18n="qa_ai_coach">مدرب ذكي</span>
-                  </button>
-                </div>
-              </div>
-
-              <div class="glass-panel panel-recent-checkins">
-                <div class="panel-header">
-                  <h3 class="panel-title" data-i18n="dash_recent_title">آخر المسجلين دخولاً اليوم</h3>
-                  <span class="panel-chip" id="dash-recent-count">0</span>
-                </div>
-                <div id="dash-recent-checkins-list" class="dash-recent-list"></div>
               </div>
             </div>
           </div>
@@ -359,6 +384,15 @@
                 <div id="dash-absent-list" class="dash-mini-list"></div>
               </div>
             </div>
+          </div>
+
+          <!-- Monthly Attendance Leaderboard -->
+          <div class="glass-panel chart-panel" id="panel-leaderboard" style="margin-top: 14px;">
+            <div class="panel-header">
+              <h3 class="panel-title" data-i18n="lb_title">لوحة الشرف الشهرية (الأكثر حضوراً)</h3>
+              <span class="panel-chip" data-i18n="lb_chip">Top 5</span>
+            </div>
+            <div id="leaderboard-list" class="leaderboard-list"></div>
           </div>
 
           <!-- AI Business Advisor Row (Admin Only) -->
@@ -760,12 +794,13 @@
                 <div class="setting-row">
                   <span class="setting-label" data-i18n="set_accent_lbl">اللون الرئيسي (Accent Color)</span>
                   <div class="accent-swatches" id="set-accent-swatches">
+                    <button type="button" class="accent-swatch" data-color="#10b981" style="--sw:#10b981" title="Emerald"></button>
                     <button type="button" class="accent-swatch" data-color="#3b82f6" style="--sw:#3b82f6" title="Blue"></button>
                     <button type="button" class="accent-swatch" data-color="#22d3ee" style="--sw:#22d3ee" title="Cyan"></button>
-                    <button type="button" class="accent-swatch" data-color="#10b981" style="--sw:#10b981" title="Emerald"></button>
                     <button type="button" class="accent-swatch" data-color="#6366f1" style="--sw:#6366f1" title="Indigo"></button>
                     <button type="button" class="accent-swatch" data-color="#f59e0b" style="--sw:#f59e0b" title="Orange"></button>
                     <button type="button" class="accent-swatch" data-color="#f43f5e" style="--sw:#f43f5e" title="Rose"></button>
+                    <input type="color" class="accent-custom-picker" id="set-accent-custom" value="#10b981" title="Custom Accent Color" aria-label="Custom Accent Color" />
                   </div>
                 </div>
                 <div class="setting-row">
@@ -821,6 +856,21 @@
                   </label>
                 </div>
                 <div class="form-group form-col-2">
+                  <div class="ios-switch-row">
+                    <label class="ios-switch-label" for="set-sound-fx" data-i18n="set_sound_fx">تفعيل أصوات التنبيهات الذكية (Smart Sound FX)</label>
+                    <div style="display:flex;align-items:center;gap:10px;">
+                      <button type="button" class="glass-btn glass-btn-xs" id="btn-test-sound-fx">
+                        <svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                        <span data-i18n="btn_test_sound">اختبار الصوت</span>
+                      </button>
+                      <label class="ios-switch">
+                        <input type="checkbox" id="set-sound-fx" checked />
+                        <span class="ios-switch-slider"></span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+                <div class="form-group form-col-2">
                   <label class="ios-switch-row" for="set-enable-sessions">
                     <span class="ios-switch-label" data-i18n="set_enable_sessions">تفعيل نظام الحصص المحددة للاشتراك</span>
                     <span class="ios-switch">
@@ -865,6 +915,48 @@
               </div>
               <div class="settings-card-footer">
                 <button type="submit" class="glass-btn glass-btn-primary" data-i18n="set_save_branding">حفظ الهوية والقواعد</button>
+              </div>
+            </form>
+
+            <!-- Session & Auto-Lock Settings (Admin Only) -->
+            <form class="glass-panel settings-card hidden" id="settings-session-form" data-admin-only="true" autocomplete="off">
+              <div class="panel-header">
+                <h3 class="panel-title" data-i18n="set_sec_session">إدارة الجلسات والأمان</h3>
+              </div>
+              <div class="settings-stack">
+                <div class="form-group">
+                  <label class="form-label" data-i18n="set_session_duration">مدة صلاحية الجلسة</label>
+                  <select class="glass-field" id="set-session-duration" name="session_duration_minutes">
+                    <option value="30" data-i18n="sess_dur_30">30 دقيقة</option>
+                    <option value="60" data-i18n="sess_dur_60">ساعة واحدة</option>
+                    <option value="240" data-i18n="sess_dur_240">4 ساعات</option>
+                    <option value="480" data-i18n="sess_dur_480">8 ساعات</option>
+                    <option value="1440" data-i18n="sess_dur_1440">24 ساعة</option>
+                    <option value="10080" data-i18n="sess_dur_10080">7 أيام</option>
+                    <option value="0" data-i18n="sess_dur_0">طلب تسجيل الدخول دائماً</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" data-i18n="set_idle_lock">القفل التلقائي عند الخمول</label>
+                  <select class="glass-field" id="set-idle-lock" name="idle_lock_minutes">
+                    <option value="0" data-i18n="idle_dur_0">معطّل</option>
+                    <option value="2" data-i18n="idle_dur_2">دقيقتان</option>
+                    <option value="5" data-i18n="idle_dur_5">5 دقائق</option>
+                    <option value="10" data-i18n="idle_dur_10">10 دقائق</option>
+                    <option value="15" data-i18n="idle_dur_15">15 دقيقة</option>
+                    <option value="30" data-i18n="idle_dur_30">30 دقيقة</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" data-i18n="set_reopen_behavior">عند إعادة فتح التطبيق</label>
+                  <select class="glass-field" id="set-reopen-behavior" name="reopen_behavior">
+                    <option value="direct" data-i18n="reopen_direct">دخول مباشر للوحة التحكم</option>
+                    <option value="password_only" data-i18n="reopen_password">طلب كلمة المرور فقط (شاشة القفل)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="settings-card-footer">
+                <button type="submit" class="glass-btn glass-btn-primary" data-i18n="set_save_session">حفظ إعدادات الجلسة</button>
               </div>
             </form>
 
@@ -973,6 +1065,27 @@
     </div>
   </div>
 
+  <!-- Quick Reception Lock / Privacy Overlay (Ctrl+L) -->
+  <div id="privacy-lock-overlay" class="privacy-lock-overlay hidden" aria-modal="true" role="dialog">
+    <div class="glass-panel privacy-lock-card">
+      <div class="lock-brand-wrap">
+        <div class="brand-logo" id="lock-gym-logo">SG</div>
+        <h2 class="brand-name" id="lock-gym-name">Smart Gym</h2>
+      </div>
+      <div class="lock-clock num-ltr" id="lock-live-time">00:00</div>
+      <div class="lock-user-pill" id="lock-user-name">—</div>
+      <form id="lock-unlock-form" class="lock-unlock-form" autocomplete="off">
+        <input class="glass-field" type="password" id="lock-password-input" data-i18n-placeholder="lock_pw_ph" placeholder="أدخل كلمة المرور لفتح القفل…" required />
+        <button type="submit" class="glass-btn glass-btn-primary" data-i18n="lock_unlock_btn">فتح القفل</button>
+      </form>
+      <div id="lock-error" class="login-error hidden"></div>
+      <div class="lock-scanner-box">
+        <input type="text" id="lock-barcode-input" class="lock-barcode-input" data-i18n-placeholder="lock_scan_hint" placeholder="مسح بطاقة العضو مسموح أثناء القفل…" autocomplete="off" />
+        <div id="lock-scan-feedback" class="lock-scan-feedback hidden"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Check-in result overlay -->
   <div id="checkin-overlay" class="checkin-overlay hidden" aria-live="assertive"></div>
 
@@ -986,7 +1099,10 @@
       try { if (localStorage.getItem('smartgym-lang') === 'en') loc = 'en-US'; } catch (e) {}
       const t = document.getElementById('live-time');
       const d = document.getElementById('live-date');
-      if (t) t.textContent = now.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
+      if (t) {
+        t.setAttribute('dir', loc === 'en-US' ? 'ltr' : 'rtl');
+        t.textContent = now.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
+      }
       if (d) d.textContent = now.toLocaleDateString(loc, { weekday: 'short', day: 'numeric', month: 'long' });
     }
     window.updateClock = updateClock;

@@ -53,10 +53,13 @@ function getChartPalette() {
 
 function updateChartsTheme() {
   const p = getChartPalette();
-  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent-cyan').trim() || '#22d3ee';
+  const cs = getComputedStyle(document.documentElement);
+  const accent = cs.getPropertyValue('--accent-color').trim() || cs.getPropertyValue('--accent-cyan').trim() || '#10B981';
+  const rgb = cs.getPropertyValue('--accent-rgb').trim() || '16, 185, 129';
   if (_revenueChart) {
     const opts = _revenueChart.options;
     _revenueChart.data.datasets[0].borderColor = accent;
+    _revenueChart.data.datasets[0].backgroundColor = `rgba(${rgb}, 0.52)`;
     opts.plugins.legend.labels.color = p.legendColor;
     opts.plugins.tooltip.backgroundColor = p.tooltipBg;
     opts.plugins.tooltip.titleColor = p.tooltipTitle;
@@ -79,6 +82,8 @@ function updateChartsTheme() {
   }
   if (_peakHoursChart) {
     const opts = _peakHoursChart.options;
+    _peakHoursChart.data.datasets[0].borderColor = accent;
+    _peakHoursChart.data.datasets[0].backgroundColor = `rgba(${rgb}, 0.25)`;
     opts.plugins.tooltip.backgroundColor = p.tooltipBg;
     opts.plugins.tooltip.titleColor = p.tooltipTitle;
     opts.plugins.tooltip.bodyColor = p.tooltipBody;
@@ -90,6 +95,8 @@ function updateChartsTheme() {
   }
   if (_dashWeeklyChart) {
     const opts = _dashWeeklyChart.options;
+    _dashWeeklyChart.data.datasets[0].borderColor = accent;
+    _dashWeeklyChart.data.datasets[0].backgroundColor = `rgba(${rgb}, 0.52)`;
     opts.scales.x.ticks.color = p.tickColor;
     opts.scales.y.ticks.color = p.tickColor;
     opts.scales.y.grid.color = p.gridColor;
@@ -236,6 +243,51 @@ export async function refreshDashboard() {
   }
 }
 
+function renderLeaderboard(rows = []) {
+  const listEl = document.getElementById('leaderboard-list');
+  if (!listEl) return;
+  if (!rows.length) {
+    listEl.innerHTML = `<div class="dash-recent-empty">${t('dash_no_data')}</div>`;
+    return;
+  }
+  const rankClasses = ['rank-gold', 'rank-silver', 'rank-bronze'];
+  const admin = isAdmin();
+  listEl.innerHTML = rows.map((r, idx) => `
+    <div class="leaderboard-row">
+      <div class="leaderboard-left">
+        <span class="lb-rank-badge ${rankClasses[idx] || 'rank-other'}">#${idx + 1}</span>
+        ${renderAvatarHtml(r.full_name, r.photo_path, `avatar-${RECENT_AVATAR_COLORS[idx % RECENT_AVATAR_COLORS.length]}`)}
+        <div class="leaderboard-info">
+          <strong class="leaderboard-name">${escHtml(r.full_name)}</strong>
+          <span class="leaderboard-meta">${t('lb_visits_streak', { v: r.visits, s: r.streak || 0 })}</span>
+        </div>
+      </div>
+      ${admin && idx === 0
+        ? `<button type="button" class="glass-btn glass-btn-xs glass-btn-primary btn-reward-top" data-member-id="${r.id}">${t('btn_reward_top')}</button>`
+        : ''}
+    </div>
+  `).join('');
+
+  listEl.querySelector('.btn-reward-top')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const memberId = Number(btn.dataset.memberId);
+    if (!memberId || btn.disabled) return;
+    btn.disabled = true;
+    try {
+      const res = unwrapIpc(await window.gymAPI.rewardMember(memberId), null);
+      if (res?.rewarded) {
+        showToast('success', t('toast_saved'), t('msg_reward_granted', { name: res.memberName }));
+      } else {
+        showToast('error', t('toast_error'), t('toast_error'));
+      }
+    } catch {
+      showToast('error', t('toast_error'), t('toast_error'));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
 function renderAnalyticsWidgets(widgets = {}) {
 
   const fillMini = (id, items, mapFn) => {
@@ -312,12 +364,13 @@ export async function refreshAnalytics() {
 
   try {
     const admin = isAdmin();
-    const [statsRes, revRes, goalRes, peakRes, widgetsRes] = await Promise.all([
+    const [statsRes, revRes, goalRes, peakRes, widgetsRes, lbRes] = await Promise.all([
       window.gymAPI.getDashboardStats(),
       admin ? window.gymAPI.getRevenueChart() : Promise.resolve({ success: true, data: [] }),
       window.gymAPI.getGoalDistribution(),
       window.gymAPI.getPeakHours(),
       window.gymAPI.getOverviewWidgets(),
+      window.gymAPI.getLeaderboard(),
     ]);
 
     _lastStats = unwrapIpc(statsRes, {});
@@ -328,6 +381,7 @@ export async function refreshAnalytics() {
     renderPeakHoursChart(unwrapIpc(peakRes, []));
     renderWeeklyAttendanceChart(widgets.weeklyAttendance || []);
     renderAnalyticsWidgets(widgets);
+    renderLeaderboard(unwrapIpc(lbRes, []));
   } catch (err) {
     console.error('Failed to refresh analytics:', err);
     showToast('error', t('toast_error'), t('toast_error'));
@@ -359,13 +413,21 @@ function renderRecentCheckins(rows) {
     }
   }
 
-  listEl.innerHTML = rows.slice(0, 5).map((r) => {
+  const sessOn = window.__gymSettings?.enable_session_tracking === '1';
+  listEl.innerHTML = rows.slice(0, 6).map((r) => {
     const time = new Date(r.check_in_time).toLocaleTimeString(getDateLocale(), { hour: '2-digit', minute: '2-digit' });
     const color = RECENT_AVATAR_COLORS[(r.member_id || 0) % RECENT_AVATAR_COLORS.length];
+    let subPill = '';
+    if (sessOn && r.sessions_total !== null && r.sessions_total !== undefined) {
+      subPill = `<span class="badge badge-sessions">${r.sessions_remaining ?? 0}/${r.sessions_total}</span>`;
+    } else if (r.days_remaining !== null && r.days_remaining !== undefined) {
+      subPill = `<span class="panel-chip num-ltr">${r.days_remaining}d</span>`;
+    }
     return `
       <div class="dash-recent-row">
         ${renderAvatarHtml(r.full_name, r.photo_path, `avatar-${color}`)}
         <span class="dash-recent-name" title="${escAttr(r.full_name)}">${escHtml(r.full_name)}</span>
+        ${subPill}
         <span class="mono dash-recent-time num-ltr">${time}</span>
         ${r.is_override === 1 ? `<span class="recent-flag-icon flag-override" title="${escAttr(t('badge_override'))}">${svgIcon('zap', 14)}</span>` : ''}
         ${dupSet.has(r.id) ? `<span class="recent-flag-icon flag-dup" title="${escAttr(t('dash_dup_warn'))}">${svgIcon('alert-triangle', 14)}</span>` : ''}
@@ -384,15 +446,51 @@ function updatePrivacyEyeUi() {
 }
 
 function bindPrivacyToggle() {
-  document.getElementById('btn-privacy-eye')?.addEventListener('click', () => {
+  const btn = document.getElementById('btn-privacy-eye');
+  if (!btn) return;
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
     _privacyMasked = !_privacyMasked;
     try { localStorage.setItem('smartgym-privacy', _privacyMasked ? '1' : '0'); } catch {}
     updatePrivacyEyeUi();
     if (_lastStats) renderKPIs(_lastStats);
   });
+  btn.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+  });
 }
 
 // ─── KPI Cards ───────────────────────────────────────────────────────────────
+function renderSparklineSvg(values, color, gradId) {
+  const arr = Array.isArray(values) && values.length >= 2 ? values.map((v) => Number(v || 0)) : [0, 0, 0, 0, 0, 0, 0];
+  const w = 160;
+  const h = 32;
+  const pad = 3;
+  const min = Math.min(...arr);
+  const max = Math.max(...arr);
+  const span = max - min || 1;
+  const pts = arr.map((v, i) => {
+    const x = (i / (arr.length - 1)) * w;
+    const y = h - pad - ((v - min) / span) * (h - pad * 2);
+    return [Number(x.toFixed(1)), Number(y.toFixed(1))];
+  });
+  const lineD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join(' ');
+  const areaD = `${lineD} L${w},${h} L0,${h} Z`;
+  return `
+    <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" class="sparkline-svg" aria-hidden="true">
+      <defs>
+        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${color}" stop-opacity="0.28"/>
+          <stop offset="100%" stop-color="${color}" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <path d="${areaD}" fill="url(#${gradId})"/>
+      <path d="${lineD}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  `;
+}
+
 function renderKPIs(stats) {
   const activeEl     = document.getElementById('stat-members');
   const revenueEl    = document.getElementById('stat-revenue');
@@ -415,19 +513,33 @@ function renderKPIs(stats) {
   if (trendEl) {
     const cur = Number(stats.todayCheckins || 0);
     const prev = Number(stats.yesterdayCheckins || 0);
+    trendEl.setAttribute('dir', getLang() === 'en' ? 'ltr' : 'rtl');
     if (prev > 0) {
       const pct = Math.round(((cur - prev) / prev) * 100);
       const arrow = pct >= 0 ? '↑' : '↓';
       trendEl.textContent = `${arrow} ${t('trend_vs_yesterday', { pct: Math.abs(pct) })}`;
       trendEl.className = `stat-trend ${pct >= 0 ? 'up' : 'down'}`;
+    } else if (cur > 0) {
+      trendEl.textContent = `↑ ${t('trend_vs_yesterday', { pct: 100 })}`;
+      trendEl.className = 'stat-trend up';
     } else {
-      trendEl.textContent = t('kpi_today');
+      trendEl.textContent = t('trend_vs_yesterday', { pct: 0 });
       trendEl.className = 'stat-trend neutral';
     }
   }
   if (posTodayEl)   posTodayEl.textContent   = _privacyMasked
     ? t('chart_pos_today_masked')
     : t('chart_pos_today', { val: `${Number(stats.todayPosRevenue || 0).toLocaleString('en-US')} DZD` });
+
+  const sp = stats.sparklines || {};
+  const setSpark = (id, vals, color) => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = renderSparklineSvg(vals, color, `grad-${id}`);
+  };
+  setSpark('spark-members', sp.members, '#10B981');
+  setSpark('spark-revenue', _privacyMasked ? [0, 0, 0, 0, 0, 0, 0] : sp.revenue, '#10B981');
+  setSpark('spark-attendance', sp.checkins, '#818CF8');
+  setSpark('spark-expiring', sp.expiring, '#F59E0B');
 }
 
 // ─── Chart 1: 6-Month Revenue (Subscriptions + POS Sales) ────────────────────

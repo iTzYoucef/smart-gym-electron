@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('gymAPI', {
   // ── Authentication & Team (RBAC) ───────────────
   login:               (creds) => ipcRenderer.invoke('auth:login', creds),
   logout:              ()      => ipcRenderer.invoke('auth:logout'),
+  restoreSession:      ()      => ipcRenderer.invoke('auth:restoreSession'),
+  expireSession:       ()      => ipcRenderer.invoke('auth:expireSession'),
   getCurrentUser:      ()      => ipcRenderer.invoke('auth:get-current-user'),
   getAllUsers:          ()      => ipcRenderer.invoke('users:get-all'),
   createCoach:         (data)  => ipcRenderer.invoke('users:create-coach', data),
@@ -21,6 +23,7 @@ contextBridge.exposeInMainWorld('gymAPI', {
   resetCoachPassword:  (data)  => ipcRenderer.invoke('users:reset-password', data),
   deleteCoach:         (id)    => ipcRenderer.invoke('users:delete-coach', id),
   changeAdminPassword: (data)  => ipcRenderer.invoke('users:change-admin-password', data),
+  verifyCurrentPassword: (pw)  => ipcRenderer.invoke('auth:verifyCurrentPassword', pw),
 
   // ── Dashboard ──────────────────────────────────
   getDashboardStats:   () => ipcRenderer.invoke('dashboard:get-stats'),
@@ -30,6 +33,7 @@ contextBridge.exposeInMainWorld('gymAPI', {
   getPeakHours:        ()     => ipcRenderer.invoke('dashboard:get-peak-hours'),
   getAiInsights:       (lang) => ipcRenderer.invoke('dashboard:get-ai-insights', lang),
   getOverviewWidgets:  ()     => ipcRenderer.invoke('dashboard:get-overview-widgets'),
+  getLeaderboard:      ()     => ipcRenderer.invoke('dashboard:getLeaderboard'),
   exportFinancialReport: (params) => ipcRenderer.invoke('analytics:exportFinancialReport', params),
 
   // ── Backup & Clipboard ─────────────────────────
@@ -53,6 +57,7 @@ contextBridge.exposeInMainWorld('gymAPI', {
   freezeSubscription:     (id)     => ipcRenderer.invoke('subs:freeze', id),
   unfreezeSubscription:   (id)     => ipcRenderer.invoke('subs:unfreeze', id),
   settleSubscriptionDebt: (id)     => ipcRenderer.invoke('subs:settle-debt', id),
+  rewardMember:           (id)     => ipcRenderer.invoke('subs:rewardMember', id),
 
   // ── Attendance ─────────────────────────────────
   checkIn:            (barcode, options) => ipcRenderer.invoke('attendance:check-in', barcode, options),
@@ -90,4 +95,18 @@ contextBridge.exposeInMainWorld('gymAPI', {
   getAuditLogs:      (filters) => ipcRenderer.invoke('audit:getAll', filters),
   exportAuditCsv:    (filters) => ipcRenderer.invoke('audit:exportCsv', filters),
   clearOldAuditLogs: ()        => ipcRenderer.invoke('audit:clearOld'),
+
+  // ── Customer Kiosk Second Screen ───────────────
+  openKiosk:          ()   => ipcRenderer.invoke('kiosk:open'),
+  getKioskInitData:   ()   => ipcRenderer.invoke('kiosk:getInitData'),
+  onKioskCheckin:     (cb) => {
+    const h = (_, data) => cb(data);
+    ipcRenderer.on('kiosk:showCheckin', h);
+    return () => ipcRenderer.removeListener('kiosk:showCheckin', h);
+  },
+  onKioskLeaderboard: (cb) => {
+    const h = (_, data) => cb(data);
+    ipcRenderer.on('kiosk:leaderboardUpdated', h);
+    return () => ipcRenderer.removeListener('kiosk:leaderboardUpdated', h);
+  },
 });

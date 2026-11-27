@@ -10,6 +10,7 @@ const { exportPlanToPdf } = require('./services/pdfService');
 const doorService = require('./services/doorService');
 
 let mainWindow = null;
+let kioskWindow = null;
 let currentUser = null;
 
 // Register custom scheme for serving local member photos securely
@@ -53,7 +54,71 @@ function createMainWindow() {
   });
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWindow.once('ready-to-show', () => mainWindow.show());
-  mainWindow.on('closed', () => { mainWindow = null; });
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    if (kioskWindow && !kioskWindow.isDestroyed()) kioskWindow.close();
+  });
+}
+
+function createKioskWindow() {
+  if (kioskWindow && !kioskWindow.isDestroyed()) {
+    kioskWindow.focus();
+    return kioskWindow;
+  }
+  kioskWindow = new BrowserWindow({
+    width: 960, height: 680, minWidth: 640, minHeight: 480,
+    frame: false, backgroundColor: '#111215', autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true, nodeIntegration: false,
+      sandbox: true, webSecurity: true, allowRunningInsecureContent: false,
+    },
+  });
+  kioskWindow.loadFile(path.join(__dirname, 'renderer', 'kiosk.html'));
+  kioskWindow.on('closed', () => { kioskWindow = null; });
+  return kioskWindow;
+}
+
+function broadcastToKiosk(channel, payload) {
+  if (kioskWindow && !kioskWindow.isDestroyed()) {
+    kioskWindow.webContents.send(channel, payload);
+  }
+}
+
+function getMonthlyLeaderboard(db) {
+  const rows = db.prepare(`
+    SELECT m.id, m.full_name, m.barcode, m.photo_path,
+           COUNT(a.id) AS visits, MAX(a.check_in_time) AS last_visit
+    FROM attendance a
+    JOIN members m ON a.member_id = m.id
+    WHERE strftime('%Y-%m', a.check_in_time) = strftime('%Y-%m', 'now', 'localtime')
+    GROUP BY m.id
+    ORDER BY visits DESC, last_visit DESC
+    LIMIT 5
+  `).all();
+
+  const today = db.prepare("SELECT date('now', 'localtime') AS d").get().d;
+  const yesterday = db.prepare("SELECT date('now', 'localtime', '-1 day') AS d").get().d;
+  const dateStmt = db.prepare('SELECT DISTINCT date(check_in_time) AS d FROM attendance WHERE member_id = ? ORDER BY d DESC LIMIT 60');
+
+  return rows.map((r) => {
+    const dates = dateStmt.all(r.id).map((x) => x.d).filter(Boolean);
+    let streak = 0;
+    if (dates.length && (dates[0] === today || dates[0] === yesterday)) {
+      let expected = dates[0];
+      for (const d of dates) {
+        if (d === expected) {
+          streak++;
+          const prev = new Date(`${expected}T12:00:00`);
+          prev.setDate(prev.getDate() - 1);
+          expected = prev.toISOString().split('T')[0];
+        } else {
+          break;
+        }
+      }
+    }
+    return { ...r, streak };
+  });
 }
 
 // ─── Helper: member with active subscription join ─────────────────────────────
@@ -261,6 +326,17 @@ function registerIpcHandlers() {
   // ═══════════════════════════════════════════════
   // AUTHENTICATION & TEAM MANAGEMENT (RBAC)
   // ═══════════════════════════════════════════════
+  const getSessionConfig = (db) => {
+    const rows = db.prepare("SELECT key, value FROM settings WHERE key IN ('session_duration_minutes','idle_lock_minutes','reopen_behavior')").all();
+    const cfg = { session_duration_minutes: 480, idle_lock_minutes: 10, reopen_behavior: 'direct' };
+    for (const r of rows) {
+      if (r.key === 'session_duration_minutes') cfg.session_duration_minutes = Math.max(0, parseInt(r.value, 10) || 0);
+      else if (r.key === 'idle_lock_minutes') cfg.idle_lock_minutes = Math.max(0, parseInt(r.value, 10) || 0);
+      else if (r.key === 'reopen_behavior') cfg.reopen_behavior = r.value === 'password_only' ? 'password_only' : 'direct';
+    }
+    return cfg;
+  };
+
   safeHandle('auth:login', (_, creds) => {
     const username = String(creds?.username || '').trim();
     const password = String(creds?.password || '');
@@ -283,14 +359,83 @@ function registerIpcHandlers() {
       username: user.username,
       role: user.role,
     };
-    recordAudit('AUTH', `Login: ${user.username}`);
-    return { success: true, user: currentUser };
+
+    const cfg = getSessionConfig(db);
+    let expiresAt = null;
+    if (cfg.session_duration_minutes > 0) {
+      expiresAt = Date.now() + cfg.session_duration_minutes * 60 * 1000;
+      const payload = JSON.stringify({
+        userId: user.id,
+        username: user.username,
+        role: user.role,
+        fullName: user.full_name,
+        loginTimestamp: Date.now(),
+        expiresAt,
+      });
+      db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run('active_session', payload);
+    } else {
+      db.prepare("DELETE FROM settings WHERE key = 'active_session'").run();
+    }
+
+    recordAudit('SESSION_START', `Session started: ${user.username}`);
+    return {
+      success: true,
+      user: currentUser,
+      session: {
+        expiresAt,
+        idleLockMinutes: cfg.idle_lock_minutes,
+        reopenBehavior: cfg.reopen_behavior,
+      },
+    };
   });
 
   safeHandle('auth:logout', () => {
+    const db = getDb();
     if (currentUser) recordAudit('AUTH', `Logout: ${currentUser.username}`);
     currentUser = null;
+    db.prepare("DELETE FROM settings WHERE key = 'active_session'").run();
     return { loggedOut: true };
+  });
+
+  safeHandle('auth:restoreSession', () => {
+    const db = getDb();
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'active_session'").get();
+    if (!row?.value) return { restored: false };
+    let sess = null;
+    try { sess = JSON.parse(row.value); } catch { sess = null; }
+    if (!sess || !sess.userId || !sess.expiresAt || Date.now() >= Number(sess.expiresAt)) {
+      db.prepare("DELETE FROM settings WHERE key = 'active_session'").run();
+      return { restored: false };
+    }
+
+    const user = db.prepare('SELECT id, full_name, username, role, is_active FROM users WHERE id = ?').get(Number(sess.userId));
+    if (!user || user.is_active !== 1) {
+      db.prepare("DELETE FROM settings WHERE key = 'active_session'").run();
+      return { restored: false };
+    }
+
+    const cfg = getSessionConfig(db);
+    currentUser = {
+      id: user.id,
+      full_name: user.full_name,
+      username: user.username,
+      role: user.role,
+    };
+    return {
+      restored: true,
+      user: currentUser,
+      expiresAt: Number(sess.expiresAt),
+      idleLockMinutes: cfg.idle_lock_minutes,
+      reopenBehavior: cfg.reopen_behavior,
+    };
+  });
+
+  safeHandle('auth:expireSession', () => {
+    const db = getDb();
+    if (currentUser) recordAudit('SESSION_EXPIRED', `Session expired: ${currentUser.username}`);
+    currentUser = null;
+    db.prepare("DELETE FROM settings WHERE key = 'active_session'").run();
+    return { expired: true };
   });
 
   safeHandle('auth:get-current-user', () => ({ user: currentUser }));
@@ -402,6 +547,32 @@ function registerIpcHandlers() {
     const yesterdayCheckins = db.prepare(`SELECT COUNT(*) AS c FROM attendance WHERE date(check_in_time)=date('now','localtime','-1 day')`).get().c;
     const expiringSoon  = db.prepare(`SELECT COUNT(*) AS c FROM subscriptions WHERE status='active' AND julianday(end_date)-julianday(date('now','localtime')) BETWEEN 0 AND 3`).get().c;
 
+    const build7DaySparklines = (includeRev) => {
+      const days = [];
+      for (let i = 6; i >= 0; i--) {
+        days.push(db.prepare(`SELECT date('now','localtime','-${i} days') AS d`).get().d);
+      }
+      const checkins = days.map((d) =>
+        db.prepare(`SELECT COUNT(*) AS c FROM attendance WHERE date(check_in_time)=?`).get(d).c
+      );
+      const members = days.map((d) =>
+        db.prepare(`SELECT COUNT(DISTINCT member_id) AS c FROM subscriptions WHERE date(start_date)<=? AND date(end_date)>=?`).get(d, d).c
+      );
+      const expiring = days.map((d) =>
+        db.prepare(`SELECT COUNT(*) AS c FROM subscriptions WHERE status='active' AND julianday(end_date)-julianday(?) BETWEEN 0 AND 3`).get(d).c
+      );
+      let revenue = null;
+      if (includeRev) {
+        revenue = days.map((d) => {
+          const s = db.prepare(`SELECT COALESCE(SUM(amount_paid),0) AS r FROM subscriptions WHERE date(start_date)=?`).get(d).r;
+          const dp = db.prepare(`SELECT COALESCE(SUM(price),0) AS r FROM day_passes WHERE date(pass_date)=?`).get(d).r;
+          const pos = db.prepare(`SELECT COALESCE(SUM(total_price),0) AS r FROM sales WHERE date(sale_date)=?`).get(d).r;
+          return s + dp + pos;
+        });
+      }
+      return { checkins, members, expiring, revenue };
+    };
+
     if (user.role !== 'admin') {
       return {
         activeMembers,
@@ -414,6 +585,7 @@ function registerIpcHandlers() {
         monthlyRevenue: null,
         todayPosRevenue: null,
         todayDayPassRevenue: null,
+        sparklines: build7DaySparklines(false),
       };
     }
 
@@ -433,6 +605,7 @@ function registerIpcHandlers() {
       expiringSoon,
       todayPosRevenue:   todayPosRevenue + todayDayPassRevenue,
       todayDayPassRevenue,
+      sparklines: build7DaySparklines(true),
     };
   });
 
@@ -837,25 +1010,42 @@ function registerIpcHandlers() {
     const db       = getDb();
     const override = Boolean(options?.override);
     const trimmed  = String(barcode ?? '').trim();
+    const sessionTrackingRow = db.prepare("SELECT value FROM settings WHERE key = 'enable_session_tracking'").get();
+    const sessionTrackingOn = sessionTrackingRow?.value === '1';
+    const emitKiosk = (payload) => {
+      broadcastToKiosk('kiosk:showCheckin', {
+        ...payload,
+        enable_session_tracking: sessionTrackingOn,
+      });
+    };
+
     if (!trimmed) return { success: false, data: null, error: 'empty' };
 
     const member = db.prepare('SELECT * FROM members WHERE barcode=?').get(trimmed);
-    if (!member) return { success: false, data: null, error: 'not_found' };
+    if (!member) {
+      emitKiosk({ status: 'denied', error: 'not_found' });
+      return { success: false, data: null, error: 'not_found' };
+    }
 
     const sub = db.prepare(`
       SELECT *, CAST(julianday(end_date)-julianday(date('now','localtime')) AS INTEGER) AS days_remaining
       FROM subscriptions WHERE member_id=? AND status='active' AND (is_frozen=1 OR end_date>=date('now','localtime'))
       ORDER BY end_date DESC LIMIT 1`).get(member.id);
-    if (!sub) return { success: false, data: null, error: 'no_active_sub', member };
-    if (sub.is_frozen === 1) return { success: false, data: null, error: 'frozen', member, subscription: sub };
+    if (!sub) {
+      emitKiosk({ status: 'denied', error: 'no_active_sub', member });
+      return { success: false, data: null, error: 'no_active_sub', member };
+    }
+    if (sub.is_frozen === 1) {
+      emitKiosk({ status: 'denied', error: 'frozen', member, subscription: sub });
+      return { success: false, data: null, error: 'frozen', member, subscription: sub };
+    }
 
     // Session-Based Tracking Check (only when enable_session_tracking === '1' and subscription is session-limited)
-    const sessionTrackingRow = db.prepare("SELECT value FROM settings WHERE key = 'enable_session_tracking'").get();
-    const sessionTrackingOn = sessionTrackingRow?.value === '1';
     const isSessionTracked = sessionTrackingOn && sub.sessions_total !== null && sub.sessions_total !== undefined;
     const noSessionsLeft = isSessionTracked && Number(sub.sessions_remaining ?? 0) <= 0;
 
     if (!override && noSessionsLeft) {
+      emitKiosk({ status: 'denied', error: 'no_sessions', member, subscription: sub });
       return {
         success: false,
         data: null,
@@ -879,6 +1069,7 @@ function registerIpcHandlers() {
       `).get(member.id);
 
       if (lastAtt && lastAtt.hours_ago >= 0 && lastAtt.hours_ago < cooldownHours) {
+        emitKiosk({ status: 'denied', error: 'cooldown', member, subscription: sub });
         return {
           success: false,
           data: null,
@@ -905,6 +1096,14 @@ function registerIpcHandlers() {
       recordAudit('CHECKIN_OVERRIDE', `${reason}: ${member.full_name} (${member.barcode})`);
     }
     const door = await doorService.unlockDoor();
+    const leaderboard = getMonthlyLeaderboard(db);
+    emitKiosk({
+      status: 'granted',
+      member,
+      subscription: sub,
+      days_remaining: sub.days_remaining,
+      leaderboard,
+    });
     return {
       success: true,
       member,
@@ -917,8 +1116,16 @@ function registerIpcHandlers() {
 
   safeHandle('attendance:get-today', () =>
     getDb().prepare(`
-      SELECT a.id,a.member_id,a.check_in_time,a.is_override,a.checked_in_by,m.full_name,m.barcode,m.gender,m.photo_path
-      FROM attendance a JOIN members m ON a.member_id=m.id
+      SELECT a.id,a.member_id,a.check_in_time,a.is_override,a.checked_in_by,m.full_name,m.barcode,m.gender,m.photo_path,
+             s.sessions_total, s.sessions_remaining,
+             CAST(julianday(s.end_date) - julianday(date('now','localtime')) AS INTEGER) AS days_remaining
+      FROM attendance a
+      JOIN members m ON a.member_id=m.id
+      LEFT JOIN subscriptions s ON s.id = (
+        SELECT s2.id FROM subscriptions s2
+        WHERE s2.member_id = m.id AND s2.status = 'active'
+        ORDER BY s2.end_date DESC, s2.id DESC LIMIT 1
+      )
       WHERE date(a.check_in_time)=date('now','localtime') ORDER BY a.check_in_time DESC
     `).all(), []);
 
@@ -933,6 +1140,12 @@ function registerIpcHandlers() {
     `).run(guestName, price, staffName);
     const door = await doorService.unlockDoor();
     recordAudit('DAY_PASS', `Day pass: ${guestName} — ${price} DZD`);
+    broadcastToKiosk('kiosk:showCheckin', {
+      status: 'granted',
+      member: { full_name: guestName },
+      subscription: { plan_name: 'Day Pass' },
+      days_remaining: 1,
+    });
     return {
       id: res.lastInsertRowid,
       guest_name: guestName,
@@ -1428,6 +1641,68 @@ function registerIpcHandlers() {
     fs.writeFileSync(saveRes.filePath, '\uFEFF' + lines.join('\r\n'), 'utf8');
     recordAudit('EXPORT', `Exported financial report CSV (${periodLabel}) -> ${path.basename(saveRes.filePath)}`);
     return { exported: true, filePath: saveRes.filePath };
+  });
+
+  // ═══════════════════════════════════════════════
+  // LOCK SCREEN, LEADERBOARD & KIOSK SECOND SCREEN
+  // ═══════════════════════════════════════════════
+  safeHandle('auth:verifyCurrentPassword', (_, password) => {
+    const user = requireAuth();
+    const row = getDb().prepare('SELECT password_hash FROM users WHERE id = ?').get(user.id);
+    if (!row || !verifyPassword(String(password || ''), row.password_hash)) {
+      return { valid: false };
+    }
+    return { valid: true };
+  });
+
+  safeHandle('dashboard:getLeaderboard', () => getMonthlyLeaderboard(getDb()), []);
+
+  safeHandle('subs:rewardMember', (_, memberId) => {
+    requireAdmin();
+    const id = Number(memberId);
+    if (!id) return { success: false, data: null, error: 'INVALID_MEMBER_ID' };
+    const db = getDb();
+    const member = db.prepare('SELECT id, full_name FROM members WHERE id = ?').get(id);
+    if (!member) return { success: false, data: null, error: 'NOT_FOUND' };
+
+    const sub = db.prepare(`
+      SELECT * FROM subscriptions
+      WHERE member_id = ? AND status = 'active'
+      ORDER BY end_date DESC, id DESC LIMIT 1
+    `).get(id);
+    if (!sub) return { success: false, data: null, error: 'NO_ACTIVE_SUB' };
+
+    const sessionOn = db.prepare("SELECT value FROM settings WHERE key = 'enable_session_tracking'").get()?.value === '1';
+    if (sessionOn && sub.sessions_total !== null && sub.sessions_total !== undefined) {
+      db.prepare('UPDATE subscriptions SET sessions_total = sessions_total + 2, sessions_remaining = COALESCE(sessions_remaining, 0) + 2 WHERE id = ?').run(sub.id);
+      recordAudit('SUBSCRIPTION', `Rewarded top member ${member.full_name}: +2 sessions`);
+      return { rewarded: true, type: 'sessions', memberName: member.full_name };
+    }
+
+    db.prepare("UPDATE subscriptions SET end_date = date(end_date, '+2 days') WHERE id = ?").run(sub.id);
+    recordAudit('SUBSCRIPTION', `Rewarded top member ${member.full_name}: +2 days`);
+    return { rewarded: true, type: 'days', memberName: member.full_name };
+  });
+
+  safeHandle('kiosk:open', () => {
+    createKioskWindow();
+    return { open: true };
+  });
+
+  safeHandle('kiosk:getInitData', () => {
+    const db = getDb();
+    const rows = db.prepare("SELECT key, value FROM settings WHERE key IN ('gym_name', 'gym_logo', 'enable_session_tracking')").all();
+    const branding = { gym_name: 'Smart Gym', gym_logo: '' };
+    let sessOn = false;
+    for (const r of rows) {
+      if (r.key === 'enable_session_tracking') sessOn = r.value === '1';
+      else if (r.value) branding[r.key] = r.value;
+    }
+    return {
+      branding,
+      enable_session_tracking: sessOn,
+      leaderboard: getMonthlyLeaderboard(db),
+    };
   });
 
   // ═══════════════════════════════════════════════
