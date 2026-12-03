@@ -8,6 +8,7 @@ const { initDatabase, getDb, closeDatabase, hashPassword, verifyPassword, logAud
 const geminiService = require('./services/geminiService');
 const { exportPlanToPdf } = require('./services/pdfService');
 const doorService = require('./services/doorService');
+const nfcService = require('./services/nfcService');
 
 let mainWindow = null;
 let kioskWindow = null;
@@ -44,7 +45,8 @@ function generateBarcode() {
 
 function createMainWindow() {
   mainWindow = new BrowserWindow({
-    width: 1280, height: 820, minWidth: 1024, minHeight: 700,
+    width: 1280, height: 820, minWidth: 1280, minHeight: 720,
+    resizable: true, maximizable: true,
     backgroundColor: '#07090f', autoHideMenuBar: true, show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -244,9 +246,51 @@ function registerIpcHandlers() {
     for (const r of rows) map[r.key] = r.value ?? '';
     if (user.role !== 'admin') {
       delete map.gemini_api_key;
+      delete map.ai_api_key;
       delete map.arduino_port;
     }
     return map;
+  });
+
+  safeHandle('settings:testAiConnection', async (_, cfg = {}) => {
+    requireAdmin();
+    const provider = String(cfg?.provider || 'gemini');
+    const apiKey = String(cfg?.apiKey || '').trim();
+    const customEndpoint = String(cfg?.customEndpoint || '').trim();
+    if (!apiKey) return { ok: false, error: 'API_KEY_EMPTY' };
+
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 10000);
+    try {
+      if (provider === 'gemini') {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with OK' }] }] }),
+            signal: ctrl.signal,
+          }
+        );
+        if (!res.ok) return { ok: false, error: `HTTP_${res.status}` };
+        return { ok: true };
+      }
+      const url = provider === 'custom_compatible' && customEndpoint
+        ? customEndpoint
+        : 'https://api.openai.com/v1/chat/completions';
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: 'Reply OK' }], max_tokens: 5 }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return { ok: false, error: `HTTP_${res.status}` };
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err?.name === 'AbortError' ? 'TIMEOUT' : (err?.message || 'NETWORK_ERROR') };
+    } finally {
+      clearTimeout(timer);
+    }
   });
 
   safeHandle('settings:saveBatch', (_, patch) => {
@@ -791,6 +835,69 @@ function registerIpcHandlers() {
   // ═══════════════════════════════════════════════
   safeHandle('members:get-all', () => memberSubSelect(), []);
 
+  safeHandle('members:getPaginated', (_, params = {}) => {
+    const db = getDb();
+    const page = Math.max(1, parseInt(params?.page, 10) || 1);
+    const pageSize = [10, 25, 50, 100].includes(Number(params?.pageSize)) ? Number(params.pageSize) : 25;
+    const offset = (page - 1) * pageSize;
+    const rawSearch = String(params?.search || '').trim();
+    const statusFilter = String(params?.statusFilter || 'all').trim();
+
+    const whereParts = [];
+    const whereParams = [];
+    if (rawSearch) {
+      const q = `%${rawSearch}%`;
+      whereParts.push(`(LOWER(m.full_name) LIKE LOWER(?) OR LOWER(COALESCE(m.phone,'')) LIKE LOWER(?) OR LOWER(COALESCE(m.barcode,'')) LIKE LOWER(?) OR LOWER(COALESCE(m.nfc_uid,'')) LIKE LOWER(?) OR CAST(m.id AS TEXT) = ?)`);
+      whereParams.push(q, q, q, q, rawSearch);
+    }
+
+    const baseCte = `
+      WITH member_subs AS (
+        SELECT m.*,
+          s.plan_name AS sub_plan, s.end_date AS sub_end_date, s.price AS sub_price,
+          s.amount_paid AS sub_amount_paid, s.amount_due AS sub_amount_due, s.is_frozen AS sub_is_frozen,
+          s.sessions_total AS sub_sessions_total, s.sessions_remaining AS sub_sessions_remaining,
+          CAST(julianday(s.end_date) - julianday(date('now', 'localtime')) AS INTEGER) AS days_remaining,
+          CASE
+            WHEN s.end_date IS NULL THEN 'none'
+            WHEN s.is_frozen = 1 THEN 'frozen'
+            WHEN s.end_date < date('now', 'localtime') THEN 'expired'
+            WHEN CAST(julianday(s.end_date) - julianday(date('now', 'localtime')) AS INTEGER) <= 3 THEN 'expiring'
+            ELSE 'active'
+          END AS subscription_status
+        FROM members m
+        LEFT JOIN (
+          SELECT s1.member_id, s1.plan_name, s1.end_date, s1.price, s1.amount_paid, s1.amount_due, s1.is_frozen, s1.sessions_total, s1.sessions_remaining
+          FROM subscriptions s1
+          WHERE s1.id = (
+            SELECT s2.id FROM subscriptions s2
+            WHERE s2.member_id = s1.member_id AND s2.status = 'active'
+            ORDER BY s2.end_date DESC, s2.id DESC
+            LIMIT 1
+          )
+        ) s ON m.id = s.member_id
+        ${whereParts.length ? 'WHERE ' + whereParts.join(' AND ') : ''}
+      )
+    `;
+
+    const statusWhere = statusFilter && statusFilter !== 'all' ? 'WHERE subscription_status = ?' : '';
+    const statusParams = statusFilter && statusFilter !== 'all' ? [statusFilter] : [];
+
+    const total = db.prepare(`${baseCte} SELECT COUNT(*) AS total FROM member_subs ${statusWhere}`).get(...whereParams, ...statusParams).total;
+
+    const sortDir = params?.sortDir === 'asc' ? 'ASC' : 'DESC';
+    const sortBy = String(params?.sortBy || 'join_date');
+    let orderBySql = `ORDER BY COALESCE(join_date, '') ${sortDir}, id ${sortDir}`;
+    if (sortBy === 'name') {
+      orderBySql = `ORDER BY LOWER(full_name) ${sortDir}, id ${sortDir}`;
+    } else if (sortBy === 'subscription') {
+      orderBySql = `ORDER BY CASE WHEN sub_end_date IS NULL THEN 1 ELSE 0 END ASC, COALESCE(sub_end_date, '') ${sortDir}, id ${sortDir}`;
+    }
+
+    const rows = db.prepare(`${baseCte} SELECT * FROM member_subs ${statusWhere} ${orderBySql} LIMIT ? OFFSET ?`).all(...whereParams, ...statusParams, pageSize, offset);
+    return { rows, total, page, pageSize };
+  });
+
   safeHandle('members:search', (_, query) => {
     const raw = String(query || '').trim();
     if (!raw) return memberSubSelect();
@@ -908,6 +1015,56 @@ function registerIpcHandlers() {
     `).all();
   }, []);
 
+  safeHandle('subscriptions:getPaginated', (_, params = {}) => {
+    const db = getDb();
+    autoExpire(db);
+    const page = Math.max(1, parseInt(params?.page, 10) || 1);
+    const pageSize = [10, 25, 50, 100].includes(Number(params?.pageSize)) ? Number(params.pageSize) : 25;
+    const offset = (page - 1) * pageSize;
+    const rawSearch = String(params?.search || '').trim();
+    const statusFilter = String(params?.statusFilter || 'all').trim();
+
+    const conds = [];
+    const sqlParams = [];
+    if (statusFilter === 'active') {
+      conds.push(`s.status='active' AND CAST(julianday(s.end_date)-julianday(date('now','localtime')) AS INTEGER) > 3`);
+    } else if (statusFilter === 'expiring') {
+      conds.push(`s.status='active' AND CAST(julianday(s.end_date)-julianday(date('now','localtime')) AS INTEGER) <= 3`);
+    } else if (statusFilter === 'expired') {
+      conds.push(`s.status='expired'`);
+    }
+    if (rawSearch) {
+      const q = `%${rawSearch}%`;
+      conds.push(`(LOWER(m.full_name) LIKE LOWER(?) OR LOWER(COALESCE(m.phone,'')) LIKE LOWER(?) OR LOWER(COALESCE(m.barcode,'')) LIKE LOWER(?) OR LOWER(COALESCE(s.plan_name,'')) LIKE LOWER(?))`);
+      sqlParams.push(q, q, q, q);
+    }
+
+    const whereSql = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+    const total = db.prepare(`SELECT COUNT(*) AS total FROM subscriptions s JOIN members m ON s.member_id=m.id ${whereSql}`).get(...sqlParams).total;
+
+    const sortDir = params?.sortDir === 'asc' ? 'ASC' : 'DESC';
+    const sortBy = String(params?.sortBy || 'created');
+    let orderBySql = `ORDER BY s.id ${sortDir}`;
+    if (sortBy === 'name') {
+      orderBySql = `ORDER BY LOWER(m.full_name) ${sortDir}, s.id ${sortDir}`;
+    } else if (sortBy === 'end_date') {
+      orderBySql = `ORDER BY s.end_date ${sortDir}, s.id ${sortDir}`;
+    } else if (sortBy === 'start_date') {
+      orderBySql = `ORDER BY s.start_date ${sortDir}, s.id ${sortDir}`;
+    }
+
+    const rows = db.prepare(`
+      SELECT s.*, m.full_name, m.barcode AS member_barcode, m.photo_path,
+        CAST(julianday(s.end_date)-julianday(date('now','localtime')) AS INTEGER) AS days_remaining
+      FROM subscriptions s JOIN members m ON s.member_id=m.id
+      ${whereSql}
+      ${orderBySql}
+      LIMIT ? OFFSET ?
+    `).all(...sqlParams, pageSize, offset);
+
+    return { rows, total, page, pageSize };
+  });
+
   safeHandle('subs:get-by-member', (_, member_id) => {
     const db = getDb();
     autoExpire(db);
@@ -1021,7 +1178,7 @@ function registerIpcHandlers() {
 
     if (!trimmed) return { success: false, data: null, error: 'empty' };
 
-    const member = db.prepare('SELECT * FROM members WHERE barcode=?').get(trimmed);
+    const member = db.prepare('SELECT * FROM members WHERE barcode=? OR nfc_uid=?').get(trimmed, trimmed);
     if (!member) {
       emitKiosk({ status: 'denied', error: 'not_found' });
       return { success: false, data: null, error: 'not_found' };
@@ -1205,6 +1362,47 @@ function registerIpcHandlers() {
     const r = getDb().prepare('DELETE FROM ai_plans WHERE id=?').run(Number(planId));
     return { changes: r.changes };
   });
+
+  safeHandle('ai:savePlan', (_, payload = {}) => {
+    const memberId = Number(payload?.member_id);
+    if (!memberId || !payload?.plan) return { success: false, error: 'INVALID_PAYLOAD' };
+    const db = getDb();
+    const plan = payload.plan;
+    const workoutPayload = JSON.stringify({
+      calories_target: plan.calories_target,
+      macros: plan.macros,
+      workout_plan: plan.workout_plan,
+      coach_notes: plan.coach_notes,
+    });
+    const dietPayload = JSON.stringify(plan.diet_plan || []);
+    const res = db.prepare(`
+      INSERT INTO ai_plans (member_id, prompt_summary, workout_json, diet_json)
+      VALUES (?, ?, ?, ?)
+    `).run(memberId, String(payload.prompt_summary || ''), workoutPayload, dietPayload);
+    return {
+      id: res.lastInsertRowid,
+      created_at: new Date().toISOString(),
+    };
+  });
+
+  safeHandle('coach:getChurnRadar', () => {
+    const db = getDb();
+    // Active members who attended >= 4 times in the 10-40 day window prior, but 0 times in last 10 days
+    return db.prepare(`
+      SELECT m.id, m.full_name, m.phone, m.barcode, m.photo_path,
+             MAX(date(a.check_in_time)) AS last_visit,
+             CAST(julianday(date('now', 'localtime')) - julianday(MAX(date(a.check_in_time))) AS INTEGER) AS days_absent,
+             SUM(CASE WHEN date(a.check_in_time) BETWEEN date('now','localtime','-40 days') AND date('now','localtime','-10 days') THEN 1 ELSE 0 END) AS prev_visits
+      FROM members m
+      JOIN subscriptions s ON s.member_id = m.id AND s.status = 'active' AND s.is_frozen = 0 AND s.end_date >= date('now', 'localtime')
+      JOIN attendance a ON a.member_id = m.id
+      GROUP BY m.id
+      HAVING prev_visits >= 4
+         AND MAX(date(a.check_in_time)) <= date('now', 'localtime', '-10 days')
+      ORDER BY days_absent DESC
+      LIMIT 12
+    `).all();
+  }, []);
 
   ipcMain.handle('pdf:export-ai-plan', async (_, payload) => {
     if (!mainWindow) return { success: false, data: null, error: 'no_window' };
@@ -1703,6 +1901,57 @@ function registerIpcHandlers() {
       enable_session_tracking: sessOn,
       leaderboard: getMonthlyLeaderboard(db),
     };
+  });
+
+  // ═══════════════════════════════════════════════
+  // NFC CARD WRITER & UID BINDER
+  // ═══════════════════════════════════════════════
+  nfcService.initNfcService((channel, payload) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(channel, payload);
+    }
+  });
+
+  safeHandle('nfc:getReaderStatus', () => nfcService.getReaderStatus());
+
+  safeHandle('nfc:writeMemberCard', async (_, params = {}) => {
+    requireAuth();
+    const memberId = Number(params?.memberId);
+    const barcode = String(params?.barcode || '').trim();
+    const memberName = String(params?.memberName || '').trim();
+    const lockCard = Boolean(params?.lockCard);
+    if (!memberId || !barcode) {
+      return { success: false, uid: '', message: 'INVALID_PARAMS' };
+    }
+    const res = await nfcService.writeMemberCard({ memberId, barcode, memberName, lockCard });
+    if (res?.success && res?.uid) {
+      getDb().prepare('UPDATE members SET nfc_uid = ? WHERE id = ?').run(res.uid, memberId);
+      recordAudit('NFC_CARD_WRITTEN', `NDEF NFC card written for ${memberName || memberId} (UID: ${res.uid}${lockCard ? ', Locked' : ''})`);
+    }
+    return res;
+  });
+
+  safeHandle('nfc:bindUid', (_, params = {}) => {
+    requireAuth();
+    const memberId = Number(params?.memberId);
+    const uid = String(params?.uid || '').trim();
+    if (!memberId || !uid) return { success: false, error: 'INVALID_PARAMS' };
+
+    const db = getDb();
+    const dup = db.prepare('SELECT id FROM members WHERE (barcode = ? OR nfc_uid = ?) AND id != ?').get(uid, uid, memberId);
+    if (dup) return { success: false, error: 'uid_exists' };
+
+    const member = db.prepare('SELECT full_name FROM members WHERE id = ?').get(memberId);
+    if (!member) return { success: false, error: 'NOT_FOUND' };
+
+    db.prepare('UPDATE members SET nfc_uid = ?, barcode = ? WHERE id = ?').run(uid, uid, memberId);
+    recordAudit('NFC_CARD_WRITTEN', `Bound NFC UID ${uid} to ${member.full_name}`);
+    return { success: true, uid, barcode: uid };
+  });
+
+  safeHandle('nfc:cancelWrite', () => {
+    nfcService.cancelPendingWrite();
+    return { canceled: true };
   });
 
   // ═══════════════════════════════════════════════

@@ -5,6 +5,14 @@ import { isAdmin } from './auth.js';
 import { t, getLang, getDateLocale, translatePlanName } from './i18n.js';
 import { svgIcon } from './icons.js';
 import { SoundFX } from './sounds.js';
+import { getSavedPageSize, renderPaginationBar } from './pagination.js';
+
+const SUBS_PAGE_SIZE_KEY = 'smartgym-page-size-subs';
+let _subsPage = 1;
+let _subsPageSize = getSavedPageSize(SUBS_PAGE_SIZE_KEY, 25);
+let _subsTotal = 0;
+let _subsSortBy = 'created';
+let _subsSortDir = 'desc';
 
 function getPlans() {
   return [
@@ -21,12 +29,47 @@ let _currentFilter = 'all';
 let _boundToolbar  = false;
 let _boundRows     = false;
 
+function syncSubsSortDirBtn() {
+  const dirBtn = document.getElementById('subs-sort-dir');
+  if (!dirBtn) return;
+  dirBtn.dataset.dir = _subsSortDir;
+  const lbl = dirBtn.querySelector('.sort-dir-label');
+  if (lbl) lbl.textContent = _subsSortDir === 'asc' ? t('sort_asc') : t('sort_desc');
+}
+
+function bindSortControls() {
+  const sortSelect = document.getElementById('subs-sort-by');
+  const sortDirBtn = document.getElementById('subs-sort-dir');
+
+  if (sortSelect) {
+    sortSelect.addEventListener('change', () => {
+      _subsSortBy = sortSelect.value || 'created';
+      if (_subsSortBy === 'name') {
+        _subsSortDir = 'asc';
+        syncSubsSortDirBtn();
+      }
+      loadSubscriptions(_currentFilter, true);
+    });
+  }
+
+  if (sortDirBtn) {
+    syncSubsSortDirBtn();
+    sortDirBtn.addEventListener('click', () => {
+      _subsSortDir = _subsSortDir === 'asc' ? 'desc' : 'asc';
+      syncSubsSortDirBtn();
+      loadSubscriptions(_currentFilter, true);
+    });
+  }
+}
+
 // ─── Entry point ─────────────────────────────────────────────────────────────
 export async function initSubscriptions(opts = {}) {
   if (!_boundToolbar) {
     bindFilterTabs();
+    bindSortControls();
     bindAddBtn();
     window.addEventListener('lang-changed', () => {
+      syncSubsSortDirBtn();
       if (!document.getElementById('view-subscriptions')?.classList.contains('hidden')) {
         loadSubscriptions(_currentFilter);
       }
@@ -46,12 +89,40 @@ export async function initSubscriptions(opts = {}) {
 }
 
 // ─── Load & render ───────────────────────────────────────────────────────────
-async function loadSubscriptions(filter = 'all') {
+async function loadSubscriptions(filter = _currentFilter, resetPage = false) {
+  if (filter !== _currentFilter || resetPage) _subsPage = 1;
   _currentFilter = filter;
   setLoading(true);
   try {
-    const subs = unwrapIpc(await window.gymAPI.getAllSubscriptions(filter), []);
+    const res = unwrapIpc(await window.gymAPI.getSubscriptionsPaginated({
+      page: _subsPage,
+      pageSize: _subsPageSize,
+      search: '',
+      statusFilter: _currentFilter,
+      sortBy: _subsSortBy,
+      sortDir: _subsSortDir,
+    }), { rows: [], total: 0, page: 1, pageSize: _subsPageSize });
+
+    const subs = Array.isArray(res?.rows) ? res.rows : [];
+    _subsTotal = Number(res?.total || 0);
+    _subsPage = Number(res?.page || 1);
     renderSubscriptions(subs);
+    renderPaginationBar({
+      containerId: 'subs-pagination',
+      page: _subsPage,
+      pageSize: _subsPageSize,
+      total: _subsTotal,
+      storageKey: SUBS_PAGE_SIZE_KEY,
+      onPageChange: (nextPage) => {
+        _subsPage = nextPage;
+        loadSubscriptions(_currentFilter, false);
+      },
+      onPageSizeChange: (nextSize) => {
+        _subsPageSize = nextSize;
+        _subsPage = 1;
+        loadSubscriptions(_currentFilter, true);
+      },
+    });
   } catch (e) {
     showToast('error', t('toast_error'), t('toast_error'));
   } finally {

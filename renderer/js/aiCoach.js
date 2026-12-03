@@ -1,45 +1,89 @@
 // renderer/js/aiCoach.js
-// AI Personal Trainer & Nutritionist powered by Gemini 2.5 Flash
+// 100% Offline Expert Personal Trainer & Nutritionist Engine
 
-import { openModal, closeModal, showToast, confirmDialog, unwrapIpc } from './app.js';
+import { openModal, closeModal, showToast, confirmDialog, unwrapIpc, renderAvatarHtml } from './app.js';
 import { t, getLang, getDateLocale } from './i18n.js';
 import { svgIcon } from './icons.js';
+import { generateHybridPlan } from './coach-engine.js';
+import { SoundFX } from './sounds.js';
 
 let _membersCache = [];
+let _selectedMember = null;
+let _memberSearchTimer = null;
 let _boundEvents  = false;
+let activeAiMode  = 'offline'; // 'offline' | 'cloud'
+
+function resolveModeFromSettings() {
+  const raw = window.__gymSettings?.ai_mode;
+  return (raw === 'hybrid_cloud' || raw === 'cloud') ? 'cloud' : 'offline';
+}
 
 // ─── Entry point ─────────────────────────────────────────────────────────────
 export async function initAiCoach() {
+  activeAiMode = resolveModeFromSettings();
   if (!_boundEvents) {
     bindEvents();
     window.addEventListener('lang-changed', () => {
-      refreshApiKeyBadge();
+      syncAiModePill();
       const sel = document.getElementById('ai-member-select');
       if (sel?.value) loadMemberHistory(Number(sel.value));
+      loadChurnRadar();
+    });
+    window.addEventListener('ai-settings-updated', () => {
+      activeAiMode = resolveModeFromSettings();
+      syncAiModePill();
     });
     _boundEvents = true;
   }
-  await Promise.all([loadMembersDropdown(), refreshApiKeyBadge()]);
+  syncAiModePill();
+  await Promise.all([loadMembersDropdown(), refreshApiKeyBadge(), loadChurnRadar()]);
 }
 
-async function loadMembersDropdown() {
-  const select = document.getElementById('ai-member-select');
-  if (!select) return;
+function syncAiModePill() {
+  const pill = document.getElementById('ai-mode-pill');
+  if (!pill) return;
+  const isCloud = activeAiMode === 'cloud';
+  pill.textContent = isCloud ? t('ai_mode_hybrid_pill') : t('ai_mode_offline_pill');
+  pill.className = `badge ${isCloud ? 'badge-frozen' : 'badge-active'}`;
+}
+
+async function loadMembersDropdown(query = '') {
+  const resultsEl = document.getElementById('ai-member-results');
+  const hiddenInput = document.getElementById('ai-member-select');
+  if (!hiddenInput) return;
 
   try {
-    _membersCache = unwrapIpc(await window.gymAPI.getMembers(), []);
-    const current = select.value;
+    const res = unwrapIpc(await window.gymAPI.getMembersPaginated({
+      page: 1,
+      pageSize: 20,
+      search: String(query || '').trim(),
+      statusFilter: 'all',
+      sortBy: 'join_date',
+      sortDir: 'desc',
+    }), { rows: [] });
+    _membersCache = Array.isArray(res?.rows) ? res.rows : [];
 
-    select.innerHTML = `<option value="">${t('ai_select_member_opt')}</option>` + _membersCache.map((m) =>
-      `<option value="${m.id}">${escHtml(m.full_name)} (${escHtml(m.barcode)})</option>`
-    ).join('');
+    if (resultsEl) {
+      if (!_membersCache.length) {
+        resultsEl.innerHTML = `<div class="ai-member-empty">${t('ai_member_no_results')}</div>`;
+      } else {
+        resultsEl.innerHTML = _membersCache.map((m) => `
+          <button type="button" class="ai-member-option" data-member-id="${m.id}">
+            ${renderAvatarHtml(m.full_name, m.photo_path, 'avatar-cyan')}
+            <div class="ai-member-option-info">
+              <div class="ai-member-option-name">${escHtml(m.full_name)}</div>
+              <div class="ai-member-option-meta num-ltr">#${m.id} · ${escHtml(m.barcode || '—')}${m.phone ? ` · ${escHtml(m.phone)}` : ''}</div>
+            </div>
+          </button>
+        `).join('');
+      }
+    }
 
-    if (current && _membersCache.some((m) => String(m.id) === current)) {
-      select.value = current;
-      await loadMemberHistory(Number(current));
+    if (hiddenInput.value) {
+      await loadMemberHistory(Number(hiddenInput.value));
     }
   } catch (err) {
-    console.error('Failed to load members for AI Coach:', err);
+    console.error('Failed to search members for AI Coach:', err);
   }
 }
 
@@ -66,73 +110,203 @@ export async function refreshApiKeyBadge() {
   }
 }
 
+function renderMissingKeyPrompt() {
+  const container = document.getElementById('ai-plan-output');
+  if (!container) return;
+  container.innerHTML = `
+    <div class="glass-panel placeholder-view ai-missing-key-card">
+      <div class="placeholder-icon text-warning">${svgIcon('alert', 42)}</div>
+      <h3>${t('ai_missing_key_prompt')}</h3>
+      <p class="text-muted">${t('ai_missing_key_sub')}</p>
+      <button class="glass-btn glass-btn-primary" id="btn-jump-ai-settings" type="button">
+        ${svgIcon('settings', 15)}
+        <span>${t('btn_open_ai_settings')}</span>
+      </button>
+    </div>
+  `;
+  document.getElementById('btn-jump-ai-settings')?.addEventListener('click', () => {
+    document.querySelector('.nav-item[data-view="settings"]')?.click();
+    setTimeout(() => {
+      const card = document.getElementById('settings-ai-form');
+      card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      document.getElementById('set-ai-key')?.focus();
+    }, 120);
+  });
+}
+
 // ─── Event Wiring ────────────────────────────────────────────────────────────
 function bindEvents() {
-  const memberSel = document.getElementById('ai-member-select');
-  const form      = document.getElementById('ai-coach-form');
-  const settingsBtn = document.getElementById('btn-ai-settings');
+  const picker      = document.getElementById('ai-member-picker');
+  const searchInput = document.getElementById('ai-member-search');
+  const hiddenSel   = document.getElementById('ai-member-select');
+  const clearBtn    = document.getElementById('btn-ai-member-clear');
+  const resultsEl   = document.getElementById('ai-member-results');
+  const form        = document.getElementById('ai-coach-form');
 
-  memberSel?.addEventListener('change', async () => {
-    const id = Number(memberSel.value);
-    const member = _membersCache.find((m) => m.id === id);
-    autoFillMemberFields(member);
-    if (id) {
-      await loadMemberHistory(id);
+  const selectMember = async (member) => {
+    _selectedMember = member || null;
+    if (hiddenSel) hiddenSel.value = member ? String(member.id) : '';
+    if (searchInput) searchInput.value = member ? `${member.full_name} (#${member.id})` : '';
+    clearBtn?.classList.toggle('hidden', !member);
+    resultsEl?.classList.add('hidden');
+    autoFillMemberFields(member || null);
+    if (member?.id) {
+      await loadMemberHistory(member.id);
     } else {
       renderHistoryEmpty();
     }
+  };
+
+  searchInput?.addEventListener('focus', async () => {
+    await loadMembersDropdown(searchInput.value.trim());
+    resultsEl?.classList.remove('hidden');
   });
 
-  settingsBtn?.addEventListener('click', openApiSettingsModal);
+  searchInput?.addEventListener('input', () => {
+    clearTimeout(_memberSearchTimer);
+    const q = searchInput.value.trim();
+    if (!q && hiddenSel?.value) {
+      _selectedMember = null;
+      hiddenSel.value = '';
+      clearBtn?.classList.add('hidden');
+      autoFillMemberFields(null);
+      renderHistoryEmpty();
+    }
+    _memberSearchTimer = setTimeout(async () => {
+      await loadMembersDropdown(q);
+      resultsEl?.classList.remove('hidden');
+    }, 150);
+  });
+
+  resultsEl?.addEventListener('click', async (e) => {
+    const btn = e.target.closest('.ai-member-option');
+    if (!btn) return;
+    const id = Number(btn.dataset.memberId);
+    const member = _membersCache.find((m) => m.id === id) || null;
+    await selectMember(member);
+  });
+
+  clearBtn?.addEventListener('click', async () => {
+    await selectMember(null);
+    searchInput?.focus();
+  });
+
+  document.addEventListener('click', (e) => {
+    if (picker && !picker.contains(e.target)) {
+      resultsEl?.classList.add('hidden');
+    }
+  });
+
+  document.getElementById('btn-toggle-ai-mode')?.addEventListener('click', async () => {
+    activeAiMode = activeAiMode === 'cloud' ? 'offline' : 'cloud';
+    const storedMode = activeAiMode === 'cloud' ? 'hybrid_cloud' : 'offline';
+    if (!window.__gymSettings) window.__gymSettings = {};
+    window.__gymSettings.ai_mode = storedMode;
+    const setModeEl = document.getElementById('set-ai-mode');
+    if (setModeEl) setModeEl.value = storedMode;
+    syncAiModePill();
+    try {
+      await window.gymAPI.saveSettingsBatch({ ai_mode: storedMode });
+    } catch {}
+  });
 
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
     const data = Object.fromEntries(fd.entries());
+    const memberId = Number(data.member_id || 0);
+    const member = memberId
+      ? ((_selectedMember && _selectedMember.id === memberId) ? _selectedMember : _membersCache.find((m) => m.id === memberId))
+      : null;
+    const injuryFlags = {
+      knee: Boolean(document.getElementById('inj-knee')?.checked),
+      back: Boolean(document.getElementById('inj-back')?.checked),
+      shoulder: Boolean(document.getElementById('inj-shoulder')?.checked),
+    };
 
-    if (!data.member_id) {
-      showToast('error', t('toast_warning'), t('msg_select_member_first'));
-      return;
-    }
-
-    if (!navigator.onLine) {
-      showToast('error', t('err_offline'), t('msg_offline_ai'));
-      return;
-    }
-
-    const member = _membersCache.find((m) => m.id === Number(data.member_id));
-    setGenerating(true);
-
-    try {
-      const res = await window.gymAPI.generateAiPlan({
-        ...data,
-        member_name: member?.full_name || '',
-        lang: getLang(),
-      });
-
-      if (!res.success) {
-        if (res.error === 'GEMINI_API_KEY_MISSING') {
-          showToast('error', t('msg_api_key_missing_title'), t('msg_api_key_missing'));
-          openApiSettingsModal();
-        } else {
-          showToast('error', t('toast_error'), `${t('msg_ai_gen_fail')}: ${res.error}`);
+    let freshSettings = window.__gymSettings || {};
+    if (activeAiMode === 'cloud') {
+      try {
+        const loaded = unwrapIpc(await window.gymAPI.getAllSettings(), null);
+        if (loaded && typeof loaded === 'object') {
+          freshSettings = loaded;
+          window.__gymSettings = { ...window.__gymSettings, ...loaded, ai_mode: 'hybrid_cloud' };
         }
+      } catch {}
+
+      const savedKey = String(freshSettings.ai_api_key || '').trim();
+      if (!savedKey) {
+        SoundFX.playError();
+        renderMissingKeyPrompt();
+        showToast('warning', t('toast_warning'), t('ai_missing_key_prompt'));
         return;
       }
+    }
 
-      renderGeneratedPlan(res.plan, {
-        member:     member || { full_name: '' },
-        memberName: member?.full_name || '',
-        createdAt:  res.created_at,
-        summary:    res.prompt_summary,
-      });
+    const cloudCfg = {
+      mode: activeAiMode,
+      provider: freshSettings.ai_provider || 'gemini',
+      apiKey: String(freshSettings.ai_api_key || '').trim(),
+      customEndpoint: String(freshSettings.ai_custom_endpoint || '').trim(),
+    };
 
-      showToast('success', t('toast_success'), t('msg_plan_generated'));
-      await loadMemberHistory(Number(data.member_id));
-    } catch (err) {
-      showToast('error', t('toast_error'), t('msg_ai_gen_fail'));
+    setGenerating(true, activeAiMode);
+    let result;
+    try {
+      result = await generateHybridPlan({
+        ...data,
+        injuryFlags,
+        member_name: member?.full_name || '',
+        lang: getLang(),
+      }, cloudCfg);
     } finally {
       setGenerating(false);
+    }
+
+    if (result?.source === 'missing_key') {
+      SoundFX.playError();
+      renderMissingKeyPrompt();
+      showToast('warning', t('toast_warning'), t('ai_missing_key_prompt'));
+      return;
+    }
+
+    const { plan, prompt_summary, source } = result;
+    if (memberId) {
+      try {
+        await window.gymAPI.saveCoachPlan({
+          member_id: memberId,
+          plan,
+          prompt_summary,
+        });
+        await loadMemberHistory(memberId);
+      } catch {}
+    }
+
+    let sourceBadge = t('ai_offline_source_badge');
+    let sourceBadgeClass = 'badge-active';
+    if (source === 'cloud') {
+      sourceBadge = t('ai_cloud_badge');
+      sourceBadgeClass = 'badge-frozen';
+    } else if (source === 'fallback') {
+      sourceBadge = t('ai_fallback_badge');
+      sourceBadgeClass = 'badge-warning';
+    }
+
+    renderGeneratedPlan(plan, {
+      member: member || { full_name: t('lbl_custom_athlete') },
+      memberName: member?.full_name || t('lbl_custom_athlete'),
+      createdAt: new Date().toISOString(),
+      summary: prompt_summary,
+      sourceBadge,
+      sourceBadgeClass,
+    });
+
+    if (source === 'fallback') {
+      SoundFX.playWarning?.() ?? SoundFX.playSuccess();
+      showToast('warning', t('toast_warning'), t('ai_fallback_badge'));
+    } else {
+      SoundFX.playSuccess();
+      showToast('success', t('toast_success'), t('msg_plan_generated'));
     }
   });
 }
@@ -140,65 +314,31 @@ function bindEvents() {
 function autoFillMemberFields(member) {
   const weightEl = document.getElementById('ai-weight');
   const heightEl = document.getElementById('ai-height');
+  const ageEl    = document.getElementById('ai-age');
   const genderEl = document.getElementById('ai-gender');
   const goalEl   = document.getElementById('ai-goal');
 
   if (!member) {
-    if (weightEl) weightEl.value = '';
-    if (heightEl) heightEl.value = '';
-    if (genderEl) genderEl.value = '';
+    if (weightEl) weightEl.value = '75';
+    if (heightEl) heightEl.value = '175';
+    if (ageEl)    ageEl.value    = '25';
+    if (genderEl) genderEl.value = 'male';
     if (goalEl)   goalEl.value   = 'general_fitness';
     return;
   }
 
-  if (weightEl) weightEl.value = member.weight_kg ?? '';
-  if (heightEl) heightEl.value = member.height_cm ?? '';
-  if (genderEl) genderEl.value = member.gender || '';
+  if (weightEl) weightEl.value = member.weight_kg ?? '75';
+  if (heightEl) heightEl.value = member.height_cm ?? '175';
+  if (ageEl) {
+    if (member.birth_date) {
+      const years = Math.floor((Date.now() - new Date(member.birth_date).getTime()) / (365.25 * 24 * 3600 * 1000));
+      ageEl.value = years >= 14 && years <= 85 ? String(years) : '25';
+    } else {
+      ageEl.value = '25';
+    }
+  }
+  if (genderEl) genderEl.value = member.gender || 'male';
   if (goalEl)   goalEl.value   = member.goal || 'general_fitness';
-}
-
-// ─── Settings Modal ──────────────────────────────────────────────────────────
-export async function openApiSettingsModal() {
-  const status = await refreshApiKeyBadge();
-  const html = `
-    <form id="api-settings-form" class="modal-form" autocomplete="off">
-      <div class="form-group">
-        <label class="form-label">${t('lbl_gemini_key')}</label>
-        <input
-          class="glass-field mono"
-          type="password"
-          name="api_key"
-          id="settings-api-key-input"
-          placeholder="${status.configured ? t('ph_current_key', { masked: status.masked }) : 'AIzaSy...'}"
-        />
-        <small class="form-hint">${t('hint_gemini_key')}</small>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="glass-btn" id="btn-cancel-settings">${t('btn_cancel')}</button>
-        <button type="submit" class="glass-btn glass-btn-primary">${t('btn_save_key')}</button>
-      </div>
-    </form>
-  `;
-
-  openModal(t('modal_api_settings'), html);
-  document.getElementById('btn-cancel-settings')?.addEventListener('click', closeModal);
-
-  document.getElementById('api-settings-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const val = document.getElementById('settings-api-key-input')?.value.trim();
-    if (!val) {
-      showToast('error', t('toast_warning'), t('msg_ai_key_invalid'));
-      return;
-    }
-    try {
-      await window.gymAPI.saveApiKey(val);
-      await refreshApiKeyBadge();
-      closeModal();
-      showToast('success', t('toast_saved'), t('msg_ai_key_saved'));
-    } catch {
-      showToast('error', t('toast_error'), t('toast_error'));
-    }
-  });
 }
 
 // ─── Render Plan Result ──────────────────────────────────────────────────────
@@ -216,6 +356,7 @@ function renderGeneratedPlan(plan, meta = {}) {
       <div>
         <h3>${t('ai_plan_for', { name: escHtml(meta.memberName || t('lbl_member')) })}</h3>
         <p class="text-muted">${escHtml(meta.summary || '')}</p>
+        ${meta.sourceBadge ? `<span class="badge ${escHtml(meta.sourceBadgeClass || 'badge-active')}" style="margin-top:6px;display:inline-flex;">${escHtml(meta.sourceBadge)}</span>` : ''}
       </div>
       <div class="ai-header-actions">
         <div class="ai-macros-strip">
@@ -235,10 +376,19 @@ function renderGeneratedPlan(plan, meta = {}) {
             <span>${t('ai_fats')}</span>
             <strong>${macros.fats_g}g</strong>
           </div>
+          ${macros.water_liters ? `
+            <div class="macro-pill">
+              <span>${t('ai_water')}</span>
+              <strong>${macros.water_liters}L</strong>
+            </div>
+          ` : ''}
         </div>
         <button class="glass-btn glass-btn-primary" id="btn-export-ai-pdf" type="button">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
           ${t('btn_export_pdf')}
+        </button>
+        <button class="glass-btn" id="btn-share-plan-wa" type="button">
+          ${t('btn_share_plan_wa')}
         </button>
       </div>
     </div>
@@ -322,6 +472,24 @@ function renderGeneratedPlan(plan, meta = {}) {
       showToast('error', t('toast_error'), t('msg_pdf_fail'));
     }
   });
+
+  document.getElementById('btn-share-plan-wa')?.addEventListener('click', async () => {
+    const gymName = window.__gymSettings?.gym_name || 'Smart Gym';
+    const lines = [
+      `*${gymName}* — ${meta.memberName || ''}`,
+      `${plan.calories_target} kcal (P: ${macros.protein_g}g | C: ${macros.carbs_g}g | F: ${macros.fats_g}g)`,
+      '',
+      ...workoutDays.map((d) => `*${d.day_name} (${d.focus}):*\n` + (d.exercises || []).map((ex) => `- ${ex.name} (${ex.sets}x${ex.reps})`).join('\n')),
+      '',
+      ...dietMeals.map((m) => `*${m.meal_name} (${m.calories} kcal):*\n` + (m.foods || []).map((f) => `- ${f}`).join('\n')),
+    ];
+    const msg = lines.join('\n');
+    try { await window.gymAPI.copyToClipboard(msg); } catch {}
+    const cleanPhone = String(meta.member?.phone || '').replace(/[^\d+]/g, '');
+    const url = cleanPhone ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}` : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    window.open(url, '_blank');
+    showToast('success', t('toast_saved'), t('msg_plan_copied'));
+  });
 }
 
 // ─── Member Plan History ─────────────────────────────────────────────────────
@@ -361,7 +529,9 @@ async function loadMemberHistory(memberId) {
         try {
           const w = JSON.parse(row.workout_json || '{}');
           const d = JSON.parse(row.diet_json || '[]');
-          const member = _membersCache.find((m) => m.id === row.member_id);
+          const member = (_selectedMember && _selectedMember.id === row.member_id)
+            ? _selectedMember
+            : _membersCache.find((m) => m.id === row.member_id);
           renderGeneratedPlan(
             { ...w, diet_plan: d },
             { member: member || { full_name: '' }, memberName: member?.full_name || '', createdAt: row.created_at, summary: row.prompt_summary }
@@ -397,9 +567,16 @@ function renderHistoryEmpty() {
   }
 }
 
-function setGenerating(on) {
+function setGenerating(on, mode = 'offline') {
   const loader = document.getElementById('ai-loading-overlay');
   const btn    = document.getElementById('btn-generate-ai');
+  if (on && loader) {
+    const titleEl = loader.querySelector('h4');
+    const subEl   = loader.querySelector('p');
+    const isCloud = mode === 'cloud';
+    if (titleEl) titleEl.textContent = isCloud ? t('ai_loading_cloud_title') : t('ai_loading_title');
+    if (subEl)   subEl.textContent   = isCloud ? t('ai_loading_cloud_sub')   : t('ai_loading_sub');
+  }
   loader?.classList.toggle('hidden', !on);
   if (btn) btn.disabled = on;
 }
@@ -408,4 +585,48 @@ function escHtml(v) {
   return String(v ?? '').replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[c]));
+}
+
+// ─── Smart Member Retention / Churn Risk Radar ───────────────────────────────
+async function loadChurnRadar() {
+  const listEl = document.getElementById('churn-radar-list');
+  const countEl = document.getElementById('churn-radar-count');
+  if (!listEl) return;
+
+  try {
+    const rows = unwrapIpc(await window.gymAPI.getChurnRadar(), []);
+    if (countEl) countEl.textContent = String(rows.length);
+    if (!rows.length) {
+      listEl.innerHTML = `<div class="ai-history-empty">${t('churn_empty')}</div>`;
+      return;
+    }
+
+    listEl.innerHTML = rows.map((r) => `
+      <div class="churn-row">
+        <div class="churn-left">
+          ${renderAvatarHtml(r.full_name, r.photo_path, 'avatar-amber')}
+          <div class="churn-info">
+            <strong class="churn-name">${escHtml(r.full_name)}</strong>
+            <span class="churn-meta num-ltr">${t('churn_absent_days', { d: r.days_absent || 10 })}</span>
+          </div>
+        </div>
+        <button type="button" class="glass-btn glass-btn-xs glass-btn-primary btn-churn-wa" data-phone="${escHtml(r.phone || '')}" data-name="${escHtml(r.full_name)}">
+          ${t('btn_wa_remind')}
+        </button>
+      </div>
+    `).join('');
+
+    listEl.querySelectorAll('.btn-churn-wa').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const gymName = window.__gymSettings?.gym_name || 'Smart Gym';
+        const name = btn.dataset.name || '';
+        const phone = String(btn.dataset.phone || '').replace(/[^\d+]/g, '');
+        const text = getLang() === 'en'
+          ? `Hi ${name}, we missed you at ${gymName}! Your membership is active — come back and keep your streak going!`
+          : `السلام عليكم ${name}، اشتقنا لتواجدك في ${gymName}! اشتراكك لا يزال سارياً، ننتظرك اليوم لمواصلة تمرينك.`;
+        const url = phone ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
+        window.open(url, '_blank');
+      });
+    });
+  } catch {}
 }

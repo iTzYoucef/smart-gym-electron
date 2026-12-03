@@ -146,7 +146,6 @@ function populateSettingsForm(data) {
   setVal('set-gym-address', data.gym_address || '');
   setVal('set-daypass-price', data.day_pass_price ?? '200');
   setVal('set-cooldown-hours', data.cooldown_hours ?? '24');
-  setVal('set-gemini-key', data.gemini_api_key || '');
   setVal('set-relay-duration', data.relay_duration_sec ?? '4');
 
   const voiceEl = document.getElementById('set-voice-enabled');
@@ -158,6 +157,12 @@ function populateSettingsForm(data) {
   setVal('set-session-duration', data.session_duration_minutes ?? '480');
   setVal('set-idle-lock', data.idle_lock_minutes ?? '10');
   setVal('set-reopen-behavior', data.reopen_behavior || 'direct');
+
+  setVal('set-ai-mode', data.ai_mode || 'offline');
+  setVal('set-ai-provider', data.ai_provider || 'gemini');
+  setVal('set-ai-endpoint', data.ai_custom_endpoint || '');
+  setVal('set-ai-key', data.ai_api_key || '');
+  document.getElementById('set-ai-endpoint-wrap')?.classList.toggle('hidden', data.ai_provider !== 'custom_compatible');
 
 const DEFAULT_SESSION_PACKAGES = [
   { sessions: 12, price: 1500 },
@@ -360,9 +365,13 @@ function bindSettingsEvents() {
     }
   });
 
-  // Section C: Integrations & Hardware
-  document.getElementById('btn-set-toggle-key')?.addEventListener('click', (e) => {
-    const inp = document.getElementById('set-gemini-key');
+  // AI Coach Engine Settings
+  document.getElementById('set-ai-provider')?.addEventListener('change', (e) => {
+    document.getElementById('set-ai-endpoint-wrap')?.classList.toggle('hidden', e.target.value !== 'custom_compatible');
+  });
+
+  document.getElementById('btn-set-toggle-ai-key')?.addEventListener('click', (e) => {
+    const inp = document.getElementById('set-ai-key');
     if (inp) {
       const isPw = inp.type === 'password';
       inp.type = isPw ? 'text' : 'password';
@@ -370,6 +379,52 @@ function bindSettingsEvents() {
     }
   });
 
+  document.getElementById('btn-test-ai-conn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const res = unwrapIpc(await window.gymAPI.testAiConnection({
+        provider: document.getElementById('set-ai-provider')?.value || 'gemini',
+        apiKey: document.getElementById('set-ai-key')?.value.trim() || '',
+        customEndpoint: document.getElementById('set-ai-endpoint')?.value.trim() || '',
+      }), { ok: false });
+      if (res?.ok) {
+        SoundFX.playSuccess();
+        showToast('success', t('toast_success'), t('msg_ai_conn_ok'));
+      } else {
+        SoundFX.playError();
+        showToast('error', t('toast_error'), `${t('msg_ai_conn_fail')}: ${res?.error || 'ERROR'}`);
+      }
+    } catch {
+      showToast('error', t('toast_error'), t('msg_ai_conn_fail'));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById('settings-ai-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const patch = {
+      ai_mode: document.getElementById('set-ai-mode')?.value || 'offline',
+      ai_provider: document.getElementById('set-ai-provider')?.value || 'gemini',
+      ai_custom_endpoint: document.getElementById('set-ai-endpoint')?.value.trim() || '',
+      ai_api_key: document.getElementById('set-ai-key')?.value.trim() || '',
+    };
+    try {
+      const res = await window.gymAPI.saveSettingsBatch(patch);
+      if (res?.success) {
+        applyGymBranding(patch);
+        window.dispatchEvent(new CustomEvent('ai-settings-updated', { detail: patch }));
+        showToast('success', t('toast_saved'), t('msg_settings_saved'));
+      } else {
+        showToast('error', t('toast_error'), t('toast_error'));
+      }
+    } catch {
+      showToast('error', t('toast_error'), t('toast_error'));
+    }
+  });
+
+  // Section C: Hardware & Door Relay
   document.getElementById('btn-set-refresh-ports')?.addEventListener('click', async () => {
     const sel = document.getElementById('set-arduino-port');
     await loadSerialPortsIntoSelect(sel?.value || '');
@@ -379,7 +434,6 @@ function bindSettingsEvents() {
   document.getElementById('settings-integrations-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const patch = {
-      gemini_api_key: document.getElementById('set-gemini-key')?.value.trim() || '',
       arduino_port: document.getElementById('set-arduino-port')?.value || '',
       relay_duration_sec: document.getElementById('set-relay-duration')?.value || '4',
     };

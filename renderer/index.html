@@ -419,6 +419,16 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
               <input type="search" class="glass-input" id="members-search-input" data-i18n-placeholder="members_search_ph" placeholder="بحث بالاسم أو الجوال أو الباركود / NFC…" autocomplete="off" />
             </div>
+            <div class="sort-controls">
+              <select class="glass-field sort-select" id="members-sort-by" aria-label="Sort members">
+                <option value="join_date" data-i18n="sort_join_date">تاريخ التسجيل</option>
+                <option value="name" data-i18n="sort_name">حسب الحرف (الاسم)</option>
+                <option value="subscription" data-i18n="sort_subscription">حسب الاشتراك</option>
+              </select>
+              <button class="glass-btn sort-dir-btn" id="members-sort-dir" type="button" data-dir="desc">
+                <span class="sort-dir-label" data-i18n="sort_desc">↓ من الأعلى للأسفل</span>
+              </button>
+            </div>
             <button class="glass-btn glass-btn-primary" id="btn-open-add-member" type="button">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
               <span data-i18n="btn_add_member">إضافة عضو جديد</span>
@@ -447,6 +457,7 @@
               <h4 data-i18n="members_empty_title">لا يوجد أعضاء</h4>
               <p data-i18n="members_empty_sub">ابدأ بإضافة أول عضو في النادي</p>
             </div>
+            <div id="members-pagination" class="table-pagination-bar"></div>
           </div>
         </section>
 
@@ -458,6 +469,17 @@
               <button class="subs-filter-tab"         data-filter="active"   data-i18n="filter_active"   role="tab">نشط</button>
               <button class="subs-filter-tab"         data-filter="expiring" data-i18n="filter_expiring" role="tab">ينتهي قريباً</button>
               <button class="subs-filter-tab"         data-filter="expired"  data-i18n="filter_expired"  role="tab">منتهي</button>
+            </div>
+            <div class="sort-controls">
+              <select class="glass-field sort-select" id="subs-sort-by" aria-label="Sort subscriptions">
+                <option value="created" data-i18n="sort_created">الأحدث إضافة</option>
+                <option value="name" data-i18n="sort_name">حسب الحرف (الاسم)</option>
+                <option value="end_date" data-i18n="sort_end_date">تاريخ الانتهاء</option>
+                <option value="start_date" data-i18n="sort_start_date">تاريخ البداية</option>
+              </select>
+              <button class="glass-btn sort-dir-btn" id="subs-sort-dir" type="button" data-dir="desc">
+                <span class="sort-dir-label" data-i18n="sort_desc">↓ من الأعلى للأسفل</span>
+              </button>
             </div>
             <button class="glass-btn glass-btn-primary" id="btn-open-add-sub" type="button">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -487,6 +509,7 @@
               <h4 data-i18n="subs_empty_title">لا توجد اشتراكات</h4>
               <p data-i18n="subs_empty_sub">أضف اشتراكاً جديداً لأحد الأعضاء</p>
             </div>
+            <div id="subs-pagination" class="table-pagination-bar"></div>
           </div>
         </section>
 
@@ -515,6 +538,10 @@
               </div>
               <button class="glass-btn glass-btn-primary scanner-checkin-btn" id="btn-manual-checkin" data-i18n="btn_manual_checkin" type="button">
                 تسجيل الحضور
+              </button>
+              <button class="glass-btn" id="btn-open-nfc-writer" type="button" style="width:100%;">
+                <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8.32a7.43 7.43 0 0 1 0 7.36"/><path d="M9.46 6.21a11.76 11.76 0 0 1 0 11.58"/><path d="M12.91 4.1a15.91 15.91 0 0 1 .01 15.8"/><path d="M16.37 2a20.16 20.16 0 0 1 0 20"/></svg>
+                <span data-i18n="btn_write_nfc">برمجة بطاقة NFC</span>
               </button>
               <span class="badge badge-warning hardware-sim-badge" id="hardware-status-badge">وضع المحاكاة · الأجهزة غير متصلة</span>
             </div>
@@ -587,11 +614,11 @@
         <section class="view-container hidden" id="view-ai-coach">
           <div class="view-toolbar">
             <div class="ai-status-strip">
-              <span class="badge badge-warning" id="ai-key-status-badge">مفتاح API غير مضبوط</span>
+              <span class="badge badge-active" id="ai-mode-pill" data-i18n="ai_mode_offline_pill">⚡ محرك خبير محلي (بدون إنترنت)</span>
             </div>
-            <button class="glass-btn" id="btn-ai-settings" type="button">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-              <span data-i18n="btn_api_settings">إعدادات API</span>
+            <button class="glass-btn" id="btn-toggle-ai-mode" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4"/><path d="M12 18v4"/><path d="M4.93 4.93l2.83 2.83"/><path d="M16.24 16.24l2.83 2.83"/><path d="M2 12h4"/><path d="M18 12h4"/><path d="M4.93 19.07l2.83-2.83"/><path d="M16.24 7.76l2.83-2.83"/></svg>
+              <span data-i18n="btn_switch_ai_mode">تبديل الوضع</span>
             </button>
           </div>
 
@@ -600,14 +627,20 @@
             <div class="ai-sidebar-col">
               <form id="ai-coach-form" class="glass-panel ai-form-panel" autocomplete="off">
                 <div class="panel-header">
-                  <h3 class="panel-title" data-i18n="ai_form_title">إعداد خطة بالذكاء الاصطناعي</h3>
+                  <h3 class="panel-title" data-i18n="ai_form_title">إعداد خطتك حسب جسمك</h3>
                 </div>
 
                 <div class="form-group">
-                  <label class="form-label"><span data-i18n="ai_select_member">اختر العضو</span> <span class="req">*</span></label>
-                  <select class="glass-field" name="member_id" id="ai-member-select" required>
-                    <option value="" data-i18n="ai_select_member_opt">— اختر العضو —</option>
-                  </select>
+                  <label class="form-label"><span data-i18n="ai_select_member">اختر العضو</span></label>
+                  <div class="ai-member-picker" id="ai-member-picker">
+                    <div class="glass-input-wrap ai-member-search-wrap">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                      <input type="search" class="glass-input" id="ai-member-search" data-i18n-placeholder="ai_member_search_ph" placeholder="ابحث بالاسم أو الهاتف أو ID / الباركود…" autocomplete="off" />
+                      <button type="button" class="ai-member-clear hidden" id="btn-ai-member-clear" aria-label="Clear">&times;</button>
+                    </div>
+                    <input type="hidden" name="member_id" id="ai-member-select" value="" />
+                    <div class="ai-member-results hidden" id="ai-member-results"></div>
+                  </div>
                 </div>
 
                 <div class="form-grid-2">
@@ -618,6 +651,20 @@
                   <div class="form-group">
                     <label class="form-label" data-i18n="ai_height">الطول (سم)</label>
                     <input class="glass-field" type="number" name="height_cm" id="ai-height" placeholder="175" />
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" data-i18n="ai_age">العمر</label>
+                    <input class="glass-field" type="number" min="14" max="85" name="age" id="ai-age" placeholder="25" value="25" />
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" data-i18n="ai_activity">مستوى النشاط</label>
+                    <select class="glass-field" name="activity_level" id="ai-activity">
+                      <option value="sedentary" data-i18n="act_sedentary">خامل (عمل مكتبي)</option>
+                      <option value="light" data-i18n="act_light">نشاط خفيف (1-3 أيام)</option>
+                      <option value="moderate" selected data-i18n="act_moderate">متوسط (3-5 أيام)</option>
+                      <option value="active" data-i18n="act_active">نشيط جداً (6-7 أيام)</option>
+                      <option value="athlete" data-i18n="act_athlete">رياضي محترف</option>
+                    </select>
                   </div>
                   <div class="form-group">
                     <label class="form-label" data-i18n="th_gender">الجنس</label>
@@ -657,6 +704,11 @@
 
                 <div class="form-group">
                   <label class="form-label" data-i18n="ai_injuries">الإصابات أو الملاحظات</label>
+                  <div class="injury-flags-row">
+                    <label class="setting-toggle-row"><input type="checkbox" id="inj-knee" /> <span data-i18n="inj_knee">إصابة ركبة</span></label>
+                    <label class="setting-toggle-row"><input type="checkbox" id="inj-back" /> <span data-i18n="inj_back">ألم أسفل الظهر</span></label>
+                    <label class="setting-toggle-row"><input type="checkbox" id="inj-shoulder" /> <span data-i18n="inj_shoulder">إصابة كتف</span></label>
+                  </div>
                   <textarea class="glass-field ai-textarea" name="injuries" id="ai-injuries" rows="2" data-i18n-placeholder="ai_injuries_ph" placeholder="مثال: ألم خفيف في أسفل الظهر، حساسية من اللاكتوز..."></textarea>
                 </div>
 
@@ -674,20 +726,29 @@
                   <div class="ai-history-empty" data-i18n="ai_history_empty">اختر عضواً لعرض خططه المحفوظة</div>
                 </div>
               </div>
+
+              <!-- Retention & Churn Risk Radar -->
+              <div class="glass-panel churn-radar-panel" id="panel-churn-radar">
+                <div class="panel-header">
+                  <h3 class="panel-title" data-i18n="churn_title">رادار المتابعة والانقطاع (+10 أيام)</h3>
+                  <span class="today-count-badge badge-alert-count" id="churn-radar-count">0</span>
+                </div>
+                <div id="churn-radar-list" class="churn-radar-list"></div>
+              </div>
             </div>
 
             <!-- Output Area -->
             <div class="ai-output-col">
               <div id="ai-loading-overlay" class="glass-panel ai-loading-panel hidden">
                 <div class="ai-pulse-orb"></div>
-                <h4 data-i18n="ai_loading_title">جاري تصميم الخطة المخصصة عبر Gemini 2.5 Flash...</h4>
+                <h4 data-i18n="ai_loading_title">جاري تصميم الخطة المخصصة...</h4>
                 <p data-i18n="ai_loading_sub">يتم الآن حساب السعرات الحرارية، توزيع الماكروز، وجدول التمارين المناسب.</p>
               </div>
 
               <div id="ai-plan-output" class="ai-plan-output">
                 <div class="glass-panel placeholder-view">
                   <div class="placeholder-icon"><svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" y1="16" x2="8" y2="16.01"/><line x1="16" y1="16" x2="16" y2="16.01"/></svg></div>
-                  <h3 data-i18n="ai_placeholder_title">المدرب الذكي — Gemini 2.5 Flash</h3>
+                  <h3 data-i18n="ai_placeholder_title">المدرب الذكي الاحترافي</h3>
                   <p data-i18n="ai_placeholder_sub">اختر عضواً واضبط تفضيلات التمرين والتغذية لتوليد خطة احترافية متكاملة وحفظها تلقائياً.</p>
                 </div>
               </div>
@@ -960,19 +1021,51 @@
               </div>
             </form>
 
+            <!-- AI Coach Engine Settings (Admin Only) -->
+            <form class="glass-panel settings-card hidden" id="settings-ai-form" data-admin-only="true" autocomplete="off">
+              <div class="panel-header">
+                <h3 class="panel-title" data-i18n="set_sec_ai">إعدادات المدرب الذكي (AI Coach Engine)</h3>
+              </div>
+              <div class="settings-stack">
+                <div class="form-group">
+                  <label class="form-label" data-i18n="set_ai_mode">وضع التشغيل</label>
+                  <select class="glass-field" id="set-ai-mode" name="ai_mode">
+                    <option value="offline" data-i18n="ai_opt_offline">المحرك المحلي فقط (100% Offline)</option>
+                    <option value="hybrid_cloud" data-i18n="ai_opt_hybrid">وضع API (API + احتياطي محلي)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" data-i18n="set_ai_provider">مزود الـ API</label>
+                  <select class="glass-field" id="set-ai-provider" name="ai_provider">
+                    <option value="gemini">Google Gemini</option>
+                    <option value="openai">OpenAI (GPT-4o mini)</option>
+                    <option value="custom_compatible" data-i18n="ai_prov_custom">خادم متوافق مع OpenAI (Custom URL)</option>
+                  </select>
+                </div>
+                <div class="form-group hidden" id="set-ai-endpoint-wrap">
+                  <label class="form-label" data-i18n="set_ai_endpoint">رابط الخادم (Endpoint URL)</label>
+                  <input class="glass-field mono" type="url" id="set-ai-endpoint" name="ai_custom_endpoint" placeholder="https://api.openai.com/v1/chat/completions" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" data-i18n="set_ai_api_key">مفتاح الـ API (اختياري)</label>
+                  <div class="pw-input-wrap">
+                    <input class="glass-field mono" type="password" id="set-ai-key" name="ai_api_key" placeholder="sk-... / AIza..." />
+                    <button type="button" class="pw-eye-btn" id="btn-set-toggle-ai-key" aria-label="Show/Hide Key"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+                  </div>
+                </div>
+              </div>
+              <div class="settings-card-footer">
+                <button type="submit" class="glass-btn glass-btn-primary" data-i18n="set_save_ai">حفظ إعدادات المدرب</button>
+                <button type="button" class="glass-btn" id="btn-test-ai-conn" data-i18n="btn_test_ai_conn">اختبار الاتصال</button>
+              </div>
+            </form>
+
             <!-- Section C: Integrations & Hardware (Admin Only) -->
             <form class="glass-panel settings-card hidden" id="settings-integrations-form" data-admin-only="true" autocomplete="off">
               <div class="panel-header">
                 <h3 class="panel-title" data-i18n="set_sec_integrations">الربط التقني والأجهزة</h3>
               </div>
               <div class="settings-stack">
-                <div class="form-group">
-                  <label class="form-label" data-i18n="lbl_gemini_key">مفتاح Google Gemini API</label>
-                  <div class="pw-input-wrap">
-                    <input class="glass-field mono" type="password" id="set-gemini-key" name="gemini_api_key" placeholder="AIzaSy..." />
-                    <button type="button" class="pw-eye-btn" id="btn-set-toggle-key" aria-label="Show/Hide API Key"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>
-                  </div>
-                </div>
                 <div class="form-group">
                   <label class="form-label" data-i18n="hw_port_label">منفذ USB / COM (Arduino / ESP32)</label>
                   <div class="hw-port-row">
@@ -1068,19 +1161,20 @@
   <!-- Quick Reception Lock / Privacy Overlay (Ctrl+L) -->
   <div id="privacy-lock-overlay" class="privacy-lock-overlay hidden" aria-modal="true" role="dialog">
     <div class="glass-panel privacy-lock-card">
-      <div class="lock-brand-wrap">
-        <div class="brand-logo" id="lock-gym-logo">SG</div>
-        <h2 class="brand-name" id="lock-gym-name">Smart Gym</h2>
-      </div>
+      <div class="lock-gym-logo" id="lock-gym-logo">SG</div>
+      <h2 class="lock-gym-name" id="lock-gym-name">Smart Gym</h2>
       <div class="lock-clock num-ltr" id="lock-live-time">00:00</div>
       <div class="lock-user-pill" id="lock-user-name">—</div>
       <form id="lock-unlock-form" class="lock-unlock-form" autocomplete="off">
         <input class="glass-field" type="password" id="lock-password-input" data-i18n-placeholder="lock_pw_ph" placeholder="أدخل كلمة المرور لفتح القفل…" required />
-        <button type="submit" class="glass-btn glass-btn-primary" data-i18n="lock_unlock_btn">فتح القفل</button>
+        <button type="submit" class="glass-btn lock-unlock-btn" data-i18n="lock_unlock_btn">فتح القفل</button>
       </form>
       <div id="lock-error" class="login-error hidden"></div>
       <div class="lock-scanner-box">
-        <input type="text" id="lock-barcode-input" class="lock-barcode-input" data-i18n-placeholder="lock_scan_hint" placeholder="مسح بطاقة العضو مسموح أثناء القفل…" autocomplete="off" />
+        <div class="lock-scanner-pill">
+          <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
+          <input type="text" id="lock-barcode-input" class="lock-barcode-input" data-i18n-placeholder="lock_scan_hint" placeholder="مسح بطاقة العضو مسموح أثناء القفل…" autocomplete="off" />
+        </div>
         <div id="lock-scan-feedback" class="lock-scan-feedback hidden"></div>
       </div>
     </div>

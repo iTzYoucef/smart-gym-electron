@@ -6,6 +6,16 @@ import { isAdmin } from './auth.js';
 import { t, getLang } from './i18n.js';
 import { svgIcon } from './icons.js';
 import { renderQrToCanvas } from './qr.js';
+import { openNfcWriterModal } from './nfc.js';
+import { getSavedPageSize, renderPaginationBar } from './pagination.js';
+
+const MEMBERS_PAGE_SIZE_KEY = 'smartgym-page-size-members';
+let _membersPage = 1;
+let _membersPageSize = getSavedPageSize(MEMBERS_PAGE_SIZE_KEY, 25);
+let _membersSearch = '';
+let _membersTotal = 0;
+let _membersSortBy = 'join_date';
+let _membersSortDir = 'desc';
 
 function getGoalsMap() {
   return {
@@ -29,6 +39,7 @@ export async function initMembers() {
   if (!_toolbarBound) {
     bindToolbar();
     window.addEventListener('lang-changed', () => {
+      syncMembersSortDirBtn();
       if (!document.getElementById('view-members')?.classList.contains('hidden')) {
         loadMembers(document.getElementById('members-search-input')?.value || '');
       }
@@ -43,13 +54,40 @@ export async function initMembers() {
 }
 
 // ─── Load & render ───────────────────────────────────────────────────────────
-async function loadMembers(query = '') {
+async function loadMembers(query = _membersSearch, resetPage = false) {
+  _membersSearch = String(query ?? '');
+  if (resetPage) _membersPage = 1;
   setLoading(true);
   try {
-    const res = query
-      ? await window.gymAPI.searchMembers(query)
-      : await window.gymAPI.getMembers();
-    renderMembers(unwrapIpc(res, []));
+    const res = unwrapIpc(await window.gymAPI.getMembersPaginated({
+      page: _membersPage,
+      pageSize: _membersPageSize,
+      search: _membersSearch,
+      statusFilter: 'all',
+      sortBy: _membersSortBy,
+      sortDir: _membersSortDir,
+    }), { rows: [], total: 0, page: 1, pageSize: _membersPageSize });
+
+    const rows = Array.isArray(res?.rows) ? res.rows : [];
+    _membersTotal = Number(res?.total || 0);
+    _membersPage = Number(res?.page || 1);
+    renderMembers(rows);
+    renderPaginationBar({
+      containerId: 'members-pagination',
+      page: _membersPage,
+      pageSize: _membersPageSize,
+      total: _membersTotal,
+      storageKey: MEMBERS_PAGE_SIZE_KEY,
+      onPageChange: (nextPage) => {
+        _membersPage = nextPage;
+        loadMembers(_membersSearch, false);
+      },
+      onPageSizeChange: (nextSize) => {
+        _membersPageSize = nextSize;
+        _membersPage = 1;
+        loadMembers(_membersSearch, true);
+      },
+    });
   } catch (e) {
     showToast('error', t('toast_error'), t('toast_error'));
   } finally {
@@ -122,14 +160,44 @@ function renderMembers(members) {
 }
 
 // ─── Toolbar ─────────────────────────────────────────────────────────────────
+function syncMembersSortDirBtn() {
+  const dirBtn = document.getElementById('members-sort-dir');
+  if (!dirBtn) return;
+  dirBtn.dataset.dir = _membersSortDir;
+  const lbl = dirBtn.querySelector('.sort-dir-label');
+  if (lbl) lbl.textContent = _membersSortDir === 'asc' ? t('sort_asc') : t('sort_desc');
+}
+
 function bindToolbar() {
   const searchInput = document.getElementById('members-search-input');
   const addBtn = document.getElementById('btn-open-add-member');
+  const sortSelect = document.getElementById('members-sort-by');
+  const sortDirBtn = document.getElementById('members-sort-dir');
 
   if (searchInput) {
     searchInput.addEventListener('input', () => {
       clearTimeout(_searchTimer);
-      _searchTimer = setTimeout(() => loadMembers(searchInput.value.trim()), 120);
+      _searchTimer = setTimeout(() => loadMembers(searchInput.value.trim(), true), 120);
+    });
+  }
+
+  if (sortSelect) {
+    sortSelect.addEventListener('change', () => {
+      _membersSortBy = sortSelect.value || 'join_date';
+      if (_membersSortBy === 'name') {
+        _membersSortDir = 'asc';
+        syncMembersSortDirBtn();
+      }
+      loadMembers(_membersSearch, true);
+    });
+  }
+
+  if (sortDirBtn) {
+    syncMembersSortDirBtn();
+    sortDirBtn.addEventListener('click', () => {
+      _membersSortDir = _membersSortDir === 'asc' ? 'desc' : 'asc';
+      syncMembersSortDirBtn();
+      loadMembers(_membersSearch, true);
     });
   }
 
@@ -225,6 +293,10 @@ export function openMemberModal(member = null) {
 
   let pendingPhotoDataUrl = null;
   let currentPhotoPath    = member?.photo_path || null;
+  const computedAge = member?.birth_date
+    ? Math.floor((Date.now() - new Date(member.birth_date).getTime()) / (365.25 * 24 * 3600 * 1000))
+    : '';
+  const initialAge = (computedAge >= 10 && computedAge <= 100) ? computedAge : '';
 
   const html = `
     <form id="member-form" class="modal-form" autocomplete="off" novalidate>
@@ -279,6 +351,10 @@ export function openMemberModal(member = null) {
             <option value="male"   ${member?.gender === 'male'   ? 'selected' : ''}>${t('gender_male')}</option>
             <option value="female" ${member?.gender === 'female' ? 'selected' : ''}>${t('gender_female')}</option>
           </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">${t('lbl_age')}</label>
+          <input class="glass-field" type="number" name="age" step="1" min="10" max="100" value="${initialAge}" placeholder="25" />
         </div>
         <div class="form-group">
           <label class="form-label">${t('lbl_weight_kg')}</label>
@@ -423,7 +499,17 @@ export function openMemberModal(member = null) {
         }
       }
 
-      const payload = { ...data, photo_path: finalPhotoPath };
+      const parsedAge = data.age ? parseInt(data.age, 10) : null;
+      let birth_date = null;
+      if (parsedAge && parsedAge >= 10 && parsedAge <= 100) {
+        if (isEdit && initialAge !== '' && parsedAge === Number(initialAge) && member?.birth_date) {
+          birth_date = member.birth_date;
+        } else {
+          birth_date = `${new Date().getFullYear() - parsedAge}-01-01`;
+        }
+      }
+
+      const payload = { ...data, birth_date, photo_path: finalPhotoPath };
       const result  = isEdit
         ? await window.gymAPI.updateMember({ ...payload, id: member.id })
         : await window.gymAPI.addMember(payload);
@@ -506,9 +592,14 @@ export async function openMemberDetailsModal(member) {
             </div>
           </div>
         </div>
-        <button type="button" class="glass-btn glass-btn-sm glass-btn-primary" id="btn-open-qr-pass">
-          ${t('btn_digital_qr_pass')}
-        </button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="glass-btn glass-btn-sm glass-btn-primary" id="btn-open-qr-pass">
+            ${t('btn_digital_qr_pass')}
+          </button>
+          <button type="button" class="glass-btn glass-btn-sm" id="btn-member-write-nfc">
+            ${t('btn_write_nfc')}
+          </button>
+        </div>
       </div>
 
       <!-- Weight Progression Chart + AI Adjust -->
@@ -540,6 +631,7 @@ export async function openMemberDetailsModal(member) {
 
   openModal(t('member_details_title', { name: member.full_name }), html);
   document.getElementById('btn-open-qr-pass')?.addEventListener('click', () => openDigitalQrPassModal(member));
+  document.getElementById('btn-member-write-nfc')?.addEventListener('click', () => openNfcWriterModal(member));
 
   const onDetailsClosed = () => {
     if (_progressChart) {

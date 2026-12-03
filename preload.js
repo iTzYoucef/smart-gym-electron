@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('gymAPI', {
   getAllSettings:    ()       => ipcRenderer.invoke('settings:getAll'),
   getBranding:      ()       => ipcRenderer.invoke('settings:getBranding'),
   saveSettingsBatch:(patch)  => ipcRenderer.invoke('settings:saveBatch', patch),
+  testAiConnection: (cfg)    => ipcRenderer.invoke('settings:testAiConnection', cfg),
   backupDb:         ()       => ipcRenderer.invoke('settings:backupDb'),
   restoreDb:        ()       => ipcRenderer.invoke('settings:restoreDb'),
 
@@ -43,6 +44,7 @@ contextBridge.exposeInMainWorld('gymAPI', {
   // ── Members & Media ────────────────────────────
   getMembers:       ()      => ipcRenderer.invoke('members:get-all'),
   searchMembers:    (query) => ipcRenderer.invoke('members:search', query),
+  getMembersPaginated: (params) => ipcRenderer.invoke('members:getPaginated', params),
   addMember:        (data)  => ipcRenderer.invoke('members:add', data),
   updateMember:     (data)  => ipcRenderer.invoke('members:update', data),
   deleteMember:     (id)    => ipcRenderer.invoke('members:delete', id),
@@ -51,6 +53,7 @@ contextBridge.exposeInMainWorld('gymAPI', {
 
   // ── Subscriptions ──────────────────────────────
   getAllSubscriptions:    (filter) => ipcRenderer.invoke('subs:get-all', filter),
+  getSubscriptionsPaginated: (params) => ipcRenderer.invoke('subscriptions:getPaginated', params),
   getMemberSubscriptions: (id)     => ipcRenderer.invoke('subs:get-by-member', id),
   addSubscription:        (data)   => ipcRenderer.invoke('subs:add', data),
   deleteSubscription:     (id)     => ipcRenderer.invoke('subs:delete', id),
@@ -73,6 +76,8 @@ contextBridge.exposeInMainWorld('gymAPI', {
 
   // ── AI Coach & PDF ─────────────────────────────
   generateAiPlan:    (payload)  => ipcRenderer.invoke('ai:generate-plan', payload),
+  saveCoachPlan:     (payload)  => ipcRenderer.invoke('ai:savePlan', payload),
+  getChurnRadar:     ()         => ipcRenderer.invoke('coach:getChurnRadar'),
   getMemberAiPlans:  (memberId) => ipcRenderer.invoke('ai:get-member-plans', memberId),
   deleteAiPlan:      (planId)   => ipcRenderer.invoke('ai:delete-plan', planId),
   exportPlanToPdf:   (payload)  => ipcRenderer.invoke('pdf:export-ai-plan', payload),
@@ -108,5 +113,16 @@ contextBridge.exposeInMainWorld('gymAPI', {
     const h = (_, data) => cb(data);
     ipcRenderer.on('kiosk:leaderboardUpdated', h);
     return () => ipcRenderer.removeListener('kiosk:leaderboardUpdated', h);
+  },
+
+  // ── NFC Card Writer & UID Binder ───────────────
+  getNfcReaderStatus:  ()       => ipcRenderer.invoke('nfc:getReaderStatus'),
+  writeNfcMemberCard:  (params) => ipcRenderer.invoke('nfc:writeMemberCard', params),
+  bindNfcUid:          (params) => ipcRenderer.invoke('nfc:bindUid', params),
+  cancelNfcWrite:      ()       => ipcRenderer.invoke('nfc:cancelWrite'),
+  onNfcCardDetected:   (cb)     => {
+    const h = (_, data) => cb(data);
+    ipcRenderer.on('nfc:card-detected', h);
+    return () => ipcRenderer.removeListener('nfc:card-detected', h);
   },
 });

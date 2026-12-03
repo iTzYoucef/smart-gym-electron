@@ -6,6 +6,7 @@ import { isAdmin } from './auth.js';
 import { t, getDateLocale, translatePlanName } from './i18n.js';
 import { svgIcon } from './icons.js';
 import { SoundFX } from './sounds.js';
+import { openNfcWriterModal } from './nfc.js';
 
 let _logRefreshTimer = null;
 let _inputsBound     = false;
@@ -59,6 +60,7 @@ function bindAttendanceInput() {
 
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') doCheckin(); });
   btn?.addEventListener('click', doCheckin);
+  document.getElementById('btn-open-nfc-writer')?.addEventListener('click', () => openNfcWriterModal(null));
 }
 
 // ─── Core check-in logic ─────────────────────────────────────────────────────

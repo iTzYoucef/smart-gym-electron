@@ -55,6 +55,8 @@ function runMigrations(db) {
   // 2. Attendance: 24h anti-passback override flag & audit trail
   ensureColumn(db, 'attendance', 'is_override', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(db, 'attendance', 'checked_in_by', 'TEXT');
+  // 3. Members: NFC card UID binding
+  ensureColumn(db, 'members', 'nfc_uid', 'TEXT');
 
   // 3. Day passes: audit trail
   ensureColumn(db, 'day_passes', 'created_by', 'TEXT');
@@ -233,6 +235,10 @@ function initDatabase(customPath) {
     session_duration_minutes: '480',
     idle_lock_minutes: '10',
     reopen_behavior: 'direct',
+    ai_mode: 'offline',
+    ai_provider: 'gemini',
+    ai_api_key: '',
+    ai_custom_endpoint: '',
     enable_session_tracking: '0',
     default_monthly_sessions: '12',
     session_packages: JSON.stringify([
