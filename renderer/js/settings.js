@@ -183,6 +183,26 @@ function parseSessionPackages(raw) {
 
   _pendingLogoDataUrl = data.gym_logo || '';
   renderLogoPreview(_pendingLogoDataUrl);
+
+  const abEnabled = document.getElementById('set-auto-backup-enabled');
+  if (abEnabled) abEnabled.checked = data.auto_backup_enabled !== '0';
+  setVal('set-auto-backup-interval', data.auto_backup_interval || '24h');
+  setVal('set-auto-backup-retention', data.auto_backup_retention || '15');
+  setVal('set-auto-backup-folder', data.auto_backup_folder || '');
+  const lastBackupEl = document.getElementById('set-last-backup-at');
+  if (lastBackupEl) {
+    lastBackupEl.textContent = formatBackupTime(data.last_auto_backup_at);
+  }
+}
+
+function formatBackupTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString(getLang() === 'en' ? 'en-GB' : 'ar-DZ', {
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit',
+  });
 }
 
 function renderLogoPreview(dataUrl) {
@@ -437,6 +457,67 @@ function bindSettingsEvents() {
       }
     } catch {
       showToast('error', t('toast_error'), t('toast_error'));
+    }
+  });
+
+  // Section D-Auto: Automated Backups
+  document.getElementById('btn-auto-backup-browse')?.addEventListener('click', async () => {
+    try {
+      const res = await window.gymAPI.chooseBackupFolder();
+      if (!res?.canceled && res?.folderPath) {
+        const inp = document.getElementById('set-auto-backup-folder');
+        if (inp) inp.value = res.folderPath;
+      }
+    } catch {
+      showToast('error', t('toast_error'), t('toast_error'));
+    }
+  });
+
+  document.getElementById('btn-auto-backup-open')?.addEventListener('click', async () => {
+    try {
+      await window.gymAPI.openBackupFolder();
+    } catch {
+      showToast('error', t('toast_error'), t('toast_error'));
+    }
+  });
+
+  document.getElementById('settings-auto-backup-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const patch = {
+      auto_backup_enabled: document.getElementById('set-auto-backup-enabled')?.checked ? '1' : '0',
+      auto_backup_interval: document.getElementById('set-auto-backup-interval')?.value || '24h',
+      auto_backup_retention: document.getElementById('set-auto-backup-retention')?.value || '15',
+      auto_backup_folder: document.getElementById('set-auto-backup-folder')?.value.trim() || '',
+    };
+    try {
+      const res = await window.gymAPI.saveSettingsBatch(patch);
+      if (res?.success) {
+        showToast('success', t('toast_saved'), t('msg_settings_saved'));
+      } else {
+        showToast('error', t('toast_error'), t('toast_error'));
+      }
+    } catch {
+      showToast('error', t('toast_error'), t('toast_error'));
+    }
+  });
+
+  document.getElementById('btn-auto-backup-now')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const res = unwrapIpc(await window.gymAPI.runAutoBackupNow(), { success: false });
+      if (res?.success) {
+        const lastEl = document.getElementById('set-last-backup-at');
+        if (lastEl) lastEl.textContent = formatBackupTime(res.timestamp);
+        SoundFX.playSuccess();
+        showToast('success', t('msg_backup_ok_title'), t('msg_auto_backup_ok', { file: res.fileName || '' }));
+      } else {
+        showToast('error', t('toast_error'), t('msg_backup_err'));
+      }
+    } catch {
+      showToast('error', t('toast_error'), t('msg_backup_err'));
+    } finally {
+      btn.disabled = false;
     }
   });
 

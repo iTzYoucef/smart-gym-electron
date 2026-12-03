@@ -11,6 +11,9 @@ contextBridge.exposeInMainWorld('gymAPI', {
   testAiConnection: (cfg)    => ipcRenderer.invoke('settings:testAiConnection', cfg),
   backupDb:         ()       => ipcRenderer.invoke('settings:backupDb'),
   restoreDb:        ()       => ipcRenderer.invoke('settings:restoreDb'),
+  chooseBackupFolder: ()     => ipcRenderer.invoke('backup:chooseFolder'),
+  openBackupFolder:   ()     => ipcRenderer.invoke('backup:openFolder'),
+  runAutoBackupNow:   ()     => ipcRenderer.invoke('backup:runNow'),
 
   // ── Authentication & Team (RBAC) ───────────────
   login:               (creds) => ipcRenderer.invoke('auth:login', creds),

@@ -63,6 +63,9 @@ function setupNavigation() {
         section.classList.toggle('hidden', section.id !== `view-${targetView}`);
       });
 
+      const viewsArea = document.querySelector('.views-area');
+      if (viewsArea) viewsArea.scrollTop = 0;
+
       if (meta) {
         titleEl.textContent    = meta.title;
         subtitleEl.textContent = meta.subtitle;
@@ -184,7 +187,7 @@ export function closeModal() {
     overlay.classList.add('hidden');
     document.getElementById('modal-body').innerHTML = '';
     if (_activeView === 'dashboard') refreshDashboard();
-  }, 300);
+  }, 160);
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -205,10 +208,8 @@ function escapeHtml(v) {
 }
 
 export function renderAvatarHtml(fullName, photoPath, colorClass = 'avatar-cyan', sizeClass = '') {
-  const safeName = String(fullName || '').replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
-  const initials = String(fullName || '؟').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('') || '؟';
+  const safeName = escapeHtml(fullName || '');
+  const initials = escapeHtml(String(fullName || '؟').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('') || '؟');
 
   if (photoPath) {
     const safeFile = encodeURIComponent(photoPath);
@@ -253,7 +254,7 @@ export function showToast(type, title, message, duration = 4000, action = null) 
 
   const dismiss = () => {
     toast.classList.remove('show');
-    setTimeout(() => toast.remove(), 400);
+    setTimeout(() => toast.remove(), 160);
   };
   toast.querySelector('.toast-close').addEventListener('click', dismiss);
   if (action?.label && typeof action?.onClick === 'function') {
@@ -512,21 +513,6 @@ function bindPrivacyLockEvents() {
 }
 
 // ═══════════════════════════════════════════════════════════
-// BOOT
-// ═══════════════════════════════════════════════════════════
-document.addEventListener('DOMContentLoaded', async () => {
-  applyStaticTranslations();
-  applyTheme(getSavedTheme());
-  applySavedVisualPrefs();
-  setupNavigation();
-  setupGlobalEvents();
-  bindTopbarBarcode();
-  bindBackupButton();
-  await hydrateSystemStatus();
-  await hydratePublicBranding();
-  await refreshApiKeyBadge();
-  await refreshHardwareBadge();
-// ═══════════════════════════════════════════════════════════
 // SMART SESSION EXPIRY & INACTIVITY AUTO-LOCK
 // ═══════════════════════════════════════════════════════════
 let _sessionExpiresAt = null;
@@ -579,6 +565,22 @@ function stopSessionMonitors() {
   _sessionCheckTimer = null;
   _idleLockTimer = null;
 }
+
+// ═══════════════════════════════════════════════════════════
+// BOOT
+// ═══════════════════════════════════════════════════════════
+document.addEventListener('DOMContentLoaded', async () => {
+  applyStaticTranslations();
+  applyTheme(getSavedTheme());
+  applySavedVisualPrefs();
+  setupNavigation();
+  setupGlobalEvents();
+  bindTopbarBarcode();
+  bindBackupButton();
+  await hydrateSystemStatus();
+  await hydratePublicBranding();
+  await refreshApiKeyBadge();
+  await refreshHardwareBadge();
 
   initAuth(async (_user, sessionInfo = {}) => {
     await hydrateSettingsFromServer();

@@ -226,7 +226,7 @@ function initDatabase(customPath) {
     gym_phone: '',
     gym_address: '',
     gym_logo: '',
-    accent_color: '#22d3ee',
+    accent_color: '#10b981',
     glass_intensity: 'medium',
     day_pass_price: '200',
     cooldown_hours: '24',
@@ -250,6 +250,11 @@ function initDatabase(customPath) {
     gemini_api_key: '',
     arduino_port: '',
     relay_duration_sec: '4',
+    auto_backup_enabled: '1',
+    auto_backup_interval: '24h',
+    auto_backup_folder: '',
+    auto_backup_retention: '15',
+    last_auto_backup_at: '',
   };
   const insSetting = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
   for (const [k, v] of Object.entries(defaultSettings)) {

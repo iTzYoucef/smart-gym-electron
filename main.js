@@ -28,6 +28,100 @@ function getActiveDbPath() {
     : path.join(__dirname, 'gym.db');
 }
 
+function getDefaultBackupFolder() {
+  return path.join(app.getPath('userData'), 'backups');
+}
+
+function getIntervalMs(intervalKey) {
+  switch (String(intervalKey || '24h')) {
+    case '6h':     return 6 * 3600 * 1000;
+    case '12h':    return 12 * 3600 * 1000;
+    case 'weekly': return 7 * 24 * 3600 * 1000;
+    case '24h':
+    default:       return 24 * 3600 * 1000;
+  }
+}
+
+function formatBackupTimestamp(d = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}`;
+}
+
+async function runHotBackup(destFolder, retentionCount = 15, isAuto = true) {
+  const db = getDb();
+  const folder = String(destFolder || '').trim() || getDefaultBackupFolder();
+  fs.mkdirSync(folder, { recursive: true });
+
+  const now = new Date();
+  let fileName = `youcef-gym-backup-${formatBackupTimestamp(now)}.sqlite`;
+  let destPath = path.join(folder, fileName);
+  if (fs.existsSync(destPath)) {
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    fileName = `youcef-gym-backup-${formatBackupTimestamp(now)}-${ss}.sqlite`;
+    destPath = path.join(folder, fileName);
+  }
+
+  if (typeof db.backup === 'function') {
+    await db.backup(destPath);
+  } else {
+    try { db.pragma('wal_checkpoint(TRUNCATE)'); } catch {}
+    fs.copyFileSync(getActiveDbPath(), destPath);
+  }
+
+  const keep = Math.max(1, parseInt(retentionCount, 10) || 15);
+  let pruned = 0;
+  try {
+    const entries = fs.readdirSync(folder)
+      .filter((name) => /^youcef-gym-backup-.*\.sqlite$/i.test(name))
+      .map((name) => {
+        const full = path.join(folder, name);
+        return { name, full, mtime: fs.statSync(full).mtimeMs };
+      })
+      .sort((a, b) => b.mtime - a.mtime);
+
+    for (let i = keep; i < entries.length; i++) {
+      try {
+        fs.unlinkSync(entries[i].full);
+        pruned++;
+      } catch {}
+    }
+  } catch {}
+
+  const nowIso = now.toISOString();
+  db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run('last_auto_backup_at', nowIso);
+
+  try {
+    db.prepare(`
+      INSERT INTO audit_logs (user_name, user_role, action_type, details)
+      VALUES (?, ?, 'AUTO_BACKUP_COMPLETED', ?)
+    `).run(
+      isAuto ? 'System Scheduler' : (currentUser?.full_name || 'Admin'),
+      isAuto ? 'system' : (currentUser?.role || 'admin'),
+      `Hot backup saved: ${fileName} (pruned: ${pruned})`
+    );
+  } catch {}
+
+  return { success: true, filePath: destPath, fileName, timestamp: nowIso, pruned };
+}
+
+async function checkAndRunScheduledBackup() {
+  const db = getDb();
+  const rows = db.prepare(`
+    SELECT key, value FROM settings
+    WHERE key IN ('auto_backup_enabled','auto_backup_interval','auto_backup_folder','auto_backup_retention','last_auto_backup_at')
+  `).all();
+  const cfg = {};
+  for (const r of rows) cfg[r.key] = r.value ?? '';
+  if (cfg.auto_backup_enabled !== '1') return { skipped: true };
+
+  const intervalMs = getIntervalMs(cfg.auto_backup_interval);
+  const lastMs = cfg.last_auto_backup_at ? Date.parse(cfg.last_auto_backup_at) : 0;
+  if (!lastMs || Number.isNaN(lastMs) || (Date.now() - lastMs) >= intervalMs) {
+    return await runHotBackup(cfg.auto_backup_folder || getDefaultBackupFolder(), cfg.auto_backup_retention || 15, true);
+  }
+  return { skipped: true };
+}
+
 function getPhotosDir() {
   const dir = path.join(app.getPath('userData'), 'member_photos');
   fs.mkdirSync(dir, { recursive: true });
@@ -244,6 +338,9 @@ function registerIpcHandlers() {
     const rows = getDb().prepare('SELECT key, value FROM settings').all();
     const map = {};
     for (const r of rows) map[r.key] = r.value ?? '';
+    if (!map.auto_backup_folder) {
+      map.auto_backup_folder = getDefaultBackupFolder();
+    }
     if (user.role !== 'admin') {
       delete map.gemini_api_key;
       delete map.ai_api_key;
@@ -338,6 +435,37 @@ function registerIpcHandlers() {
     fs.copyFileSync(getActiveDbPath(), result.filePath);
     recordAudit('SETTINGS', `Database backup exported (${path.basename(result.filePath)})`);
     return { success: true, filePath: result.filePath };
+  });
+
+  safeHandle('backup:chooseFolder', async () => {
+    requireAdmin();
+    if (!mainWindow) return { canceled: true };
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'اختر مجلد النسخ الاحتياطي التلقائي',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths?.length) return { canceled: true };
+    return { canceled: false, folderPath: result.filePaths[0] };
+  });
+
+  safeHandle('backup:openFolder', () => {
+    requireAdmin();
+    const db = getDb();
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'auto_backup_folder'").get();
+    const folder = (row?.value || '').trim() || getDefaultBackupFolder();
+    fs.mkdirSync(folder, { recursive: true });
+    shell.openPath(folder);
+    return { ok: true, folderPath: folder };
+  });
+
+  safeHandle('backup:runNow', async () => {
+    requireAdmin();
+    const db = getDb();
+    const folderRow = db.prepare("SELECT value FROM settings WHERE key = 'auto_backup_folder'").get();
+    const retRow = db.prepare("SELECT value FROM settings WHERE key = 'auto_backup_retention'").get();
+    const folder = (folderRow?.value || '').trim() || getDefaultBackupFolder();
+    const retention = retRow?.value || 15;
+    return await runHotBackup(folder, retention, false);
   });
 
   safeHandle('settings:restoreDb', async () => {
@@ -1986,6 +2114,13 @@ app.whenReady().then(() => {
       process.env.GEMINI_API_KEY = keyRow.value.trim();
     }
   } catch {}
+  setTimeout(() => {
+    checkAndRunScheduledBackup().catch(() => {});
+  }, 10000);
+  setInterval(() => {
+    checkAndRunScheduledBackup().catch(() => {});
+  }, 30 * 60 * 1000);
+
   registerIpcHandlers();
   createMainWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); });
