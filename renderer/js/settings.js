@@ -26,13 +26,20 @@ export function applyAccentColor(color) {
     ? String(color).trim()
     : '#10b981';
   const [r, g, b] = hexToRgb(cleaned);
+  const dr = Math.max(0, Math.round(r * 0.84));
+  const dg = Math.max(0, Math.round(g * 0.84));
+  const db = Math.max(0, Math.round(b * 0.84));
   const root = document.documentElement;
   root.style.setProperty('--accent-color', cleaned);
+  root.style.setProperty('--accent-hover', `rgb(${dr}, ${dg}, ${db})`);
+  root.style.setProperty('--accent-emerald', cleaned);
   root.style.setProperty('--accent-cyan', cleaned);
+  root.style.setProperty('--accent-violet', cleaned);
   root.style.setProperty('--accent-rgb', `${r}, ${g}, ${b}`);
-  root.style.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b}, 0.16)`);
+  root.style.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b}, 0.14)`);
+  root.style.setProperty('--accent-soft-hover', `rgba(${r}, ${g}, ${b}, 0.22)`);
   root.style.setProperty('--accent-border', `rgba(${r}, ${g}, ${b}, 0.42)`);
-  root.style.setProperty('--accent-glow', `rgba(${r}, ${g}, ${b}, 0.28)`);
+  root.style.setProperty('--accent-glow', `rgba(${r}, ${g}, ${b}, 0.25)`);
   try { localStorage.setItem('smartgym-accent', cleaned); } catch {}
 
   document.querySelectorAll('.accent-swatch').forEach((btn) => {
@@ -45,29 +52,10 @@ export function applyAccentColor(color) {
   window.dispatchEvent(new CustomEvent('theme-changed'));
 }
 
-export function applyGlassIntensity(level) {
-  const lvl = ['low', 'medium', 'high'].includes(level) ? level : 'medium';
-  const root = document.documentElement;
-  const presets = {
-    low:    { blur: 'blur(12px) saturate(160%)', blurLight: 'blur(10px) saturate(150%)' },
-    medium: { blur: 'blur(26px) saturate(190%)', blurLight: 'blur(20px) saturate(185%)' },
-    high:   { blur: 'blur(38px) saturate(220%)', blurLight: 'blur(30px) saturate(210%)' },
-  };
-  root.style.setProperty('--glass-blur', presets[lvl].blur);
-  root.style.setProperty('--glass-blur-light', presets[lvl].blurLight);
-  try { localStorage.setItem('smartgym-glass', lvl); } catch {}
-
-  document.querySelectorAll('.set-glass-opt').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.glass === lvl);
-  });
-}
-
 export function applySavedVisualPrefs() {
   try {
     const acc = localStorage.getItem('smartgym-accent');
     if (acc) applyAccentColor(acc);
-    const glass = localStorage.getItem('smartgym-glass');
-    if (glass) applyGlassIntensity(glass);
   } catch {}
 }
 
@@ -97,7 +85,6 @@ export async function hydrateSettingsFromServer() {
   try {
     const data = unwrapIpc(await window.gymAPI.getAllSettings(), {});
     if (data.accent_color) applyAccentColor(data.accent_color);
-    if (data.glass_intensity) applyGlassIntensity(data.glass_intensity);
     if (data.sound_fx_enabled !== undefined) SoundFX.setEnabled(data.sound_fx_enabled !== '0');
     applyGymBranding(data);
     return data;
@@ -251,15 +238,6 @@ function bindSettingsEvents() {
     const color = e.target.value;
     applyAccentColor(color);
     try { await window.gymAPI.saveSettingsBatch({ accent_color: color }); } catch {}
-  });
-
-  // Glass intensity
-  document.getElementById('set-glass-tabs')?.addEventListener('click', async (e) => {
-    const opt = e.target.closest('.set-glass-opt');
-    if (!opt) return;
-    const level = opt.dataset.glass;
-    applyGlassIntensity(level);
-    try { await window.gymAPI.saveSettingsBatch({ glass_intensity: level }); } catch {}
   });
 
   // Logo uploader (resized to 160x160 PNG/JPEG dataUrl)

@@ -34,13 +34,6 @@
     </defs>
   </svg>
 
-  <!-- ══ AMBIENT ORBS ══ -->
-  <div class="ambient" aria-hidden="true">
-    <div class="orb orb-cyan"></div>
-    <div class="orb orb-blue"></div>
-    <div class="orb orb-violet"></div>
-  </div>
-
   <!-- ══ APP SHELL ══ -->
   <div class="app-shell">
 
@@ -264,7 +257,7 @@
                     <span data-i18n="qa_checkin">تسجيل حضور</span>
                     <kbd class="qa-kbd">F2</kbd>
                   </button>
-                  <button class="glass-btn glass-btn-action glass-btn-action-primary" type="button" data-quick-action="add-sub">
+                  <button class="glass-btn glass-btn-action" type="button" data-quick-action="add-sub">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
                     <span data-i18n="qa_new_sub">اشتراك جديد</span>
                     <kbd class="qa-kbd">Alt+2</kbd>
@@ -274,7 +267,7 @@
                     <span data-i18n="qa_new_member">عضو جديد</span>
                     <kbd class="qa-kbd">Alt+1</kbd>
                   </button>
-                  <button class="glass-btn glass-btn-action glass-btn-ai" type="button" data-nav-to="ai-coach">
+                  <button class="glass-btn glass-btn-action" type="button" data-nav-to="ai-coach">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
                     <span data-i18n="qa_ai_coach">مدرب ذكي</span>
                     <kbd class="qa-kbd">Alt+4</kbd>
@@ -614,7 +607,7 @@
         <section class="view-container hidden" id="view-ai-coach">
           <div class="view-toolbar">
             <div class="ai-status-strip">
-              <span class="badge badge-active" id="ai-mode-pill" data-i18n="ai_mode_offline_pill">⚡ محرك خبير محلي (بدون إنترنت)</span>
+              <span class="badge badge-active" id="ai-mode-pill" data-i18n="ai_mode_offline_pill">المحرك المحلي (Offline Engine)</span>
             </div>
             <button class="glass-btn" id="btn-toggle-ai-mode" type="button">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4"/><path d="M12 18v4"/><path d="M4.93 4.93l2.83 2.83"/><path d="M16.24 16.24l2.83 2.83"/><path d="M2 12h4"/><path d="M18 12h4"/><path d="M4.93 19.07l2.83-2.83"/><path d="M16.24 7.76l2.83-2.83"/></svg>
@@ -862,14 +855,6 @@
                     <button type="button" class="accent-swatch" data-color="#f59e0b" style="--sw:#f59e0b" title="Orange"></button>
                     <button type="button" class="accent-swatch" data-color="#f43f5e" style="--sw:#f43f5e" title="Rose"></button>
                     <input type="color" class="accent-custom-picker" id="set-accent-custom" value="#10b981" title="Custom Accent Color" aria-label="Custom Accent Color" />
-                  </div>
-                </div>
-                <div class="setting-row">
-                  <span class="setting-label" data-i18n="set_glass_lbl">كثافة الزجاج الضبابي</span>
-                  <div class="filter-tabs" id="set-glass-tabs">
-                    <button type="button" class="subs-filter-tab set-glass-opt" data-glass="low" data-i18n="set_glass_low">خفيف</button>
-                    <button type="button" class="subs-filter-tab set-glass-opt" data-glass="medium" data-i18n="set_glass_med">متوسط</button>
-                    <button type="button" class="subs-filter-tab set-glass-opt" data-glass="high" data-i18n="set_glass_high">عالي</button>
                   </div>
                 </div>
               </div>
