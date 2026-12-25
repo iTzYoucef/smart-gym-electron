@@ -79,6 +79,7 @@ function showCheckinCard(payload) {
     const errMap = {
       not_found: 'البطاقة غير مسجلة · Card Not Found',
       no_active_sub: 'الاشتراك منتهي · Subscription Expired',
+      not_started: 'الاشتراك لم يبدأ بعد · Not Started Yet',
       frozen: 'الاشتراك مجمّد · Subscription Frozen',
       no_sessions: 'انتهت الحصص (0 متبقي) · No Sessions Left',
       cooldown: 'تم تسجيل الدخول مسبقاً · Already Checked In',
@@ -129,6 +130,7 @@ async function init() {
   }
 
   window.gymAPI?.onKioskCheckin?.((payload) => showCheckinCard(payload));
+  window.gymAPI?.onKioskBranding?.((branding) => renderBranding(branding || {}));
   window.gymAPI?.onKioskLeaderboard?.((rows) => renderLeaderboard(rows || []));
 }
 

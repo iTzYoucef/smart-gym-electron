@@ -1,7 +1,8 @@
 // renderer/js/pos.js
 // Lightweight Mini POS (Point of Sale) for gym drinks, supplements, and accessories
 
-import { openModal, closeModal, showToast, confirmDialog, unwrapIpc } from './app.js';
+import { openModal, closeModal, showToast, confirmDialog, unwrapIpc, escapeHtml as escHtml, escAttr } from './app.js';
+import { isAdmin } from './auth.js';
 import { t } from './i18n.js';
 import { svgIcon } from './icons.js';
 
@@ -18,7 +19,7 @@ let _cart           = new Map(); // product_id -> { product, qty }
 let _activeCategory = 'all';
 let _boundEvents    = false;
 
-// ─── Entry point ─────────────────────────────────────────────────────────────
+// Entry point
 export async function initPos() {
   if (!_boundEvents) {
     bindEvents();
@@ -47,7 +48,7 @@ async function loadProducts() {
 
 async function loadTodaySales() {
   try {
-    const { rows, totalToday } = await window.gymAPI.getTodayPosSales();
+    const { rows, totalToday } = unwrapIpc(await window.gymAPI.getTodayPosSales(), { rows: [], totalToday: 0 });
     const totalEl = document.getElementById('pos-today-total');
     const listEl  = document.getElementById('pos-today-list');
     if (totalEl) totalEl.textContent = `${Number(totalToday || 0).toLocaleString('en-US')} DZD`;
@@ -64,7 +65,7 @@ async function loadTodaySales() {
   } catch {}
 }
 
-// ─── Render Products Grid ────────────────────────────────────────────────────
+// Render Products Grid
 function renderProducts() {
   const grid = document.getElementById('pos-products-grid');
   if (!grid) return;
@@ -76,7 +77,7 @@ function renderProducts() {
   if (!filtered.length) {
     grid.innerHTML = `
       <div class="glass-panel pos-empty-grid">
-        <p>لا توجد منتجات في هذا التصنيف. أضف منتجاً جديداً للبدء.</p>
+        <p>${t('pos_empty_category')}</p>
       </div>
     `;
     return;
@@ -96,10 +97,10 @@ function renderProducts() {
       <div class="glass-card pos-product-card ${outOfStock ? 'out-of-stock' : ''}" data-id="${p.id}">
         <div class="pos-card-top">
           <span class="plan-chip">${CATEGORIES[p.category] || p.category}</span>
-          <div class="pos-card-tools">
-            <button type="button" class="glass-btn glass-btn-xs btn-edit-product" data-id="${p.id}" title="تعديل / تزويد المخزون">${svgIcon('edit', 13)}</button>
-            <button type="button" class="glass-btn glass-btn-xs btn-danger btn-del-product" data-id="${p.id}" data-name="${escAttr(p.name)}" title="حذف">×</button>
-          </div>
+          ${isAdmin() ? `<div class="pos-card-tools">
+            <button type="button" class="glass-btn glass-btn-xs btn-edit-product" data-id="${p.id}" title="${t('tip_edit_stock')}" aria-label="${t('tip_edit_stock')}">${svgIcon('edit', 13)}</button>
+            <button type="button" class="glass-btn glass-btn-xs btn-danger btn-del-product" data-id="${p.id}" data-name="${escAttr(p.name)}" title="${t('btn_delete')}" aria-label="${t('btn_delete')}">×</button>
+          </div>` : ''}
         </div>
         <div class="pos-product-name">${escHtml(p.name)}</div>
         <div class="pos-card-bottom">
@@ -111,7 +112,7 @@ function renderProducts() {
   }).join('');
 }
 
-// ─── Cart Logic ──────────────────────────────────────────────────────────────
+// Cart Logic
 function addToCart(productId) {
   const prod = _products.find((p) => p.id === productId);
   if (!prod || prod.stock_qty <= 0) {
@@ -192,7 +193,7 @@ function renderCart() {
   if (checkoutEl) checkoutEl.disabled = false;
 }
 
-// ─── Events ──────────────────────────────────────────────────────────────────
+// Events
 function bindEvents() {
   // Category tabs
   document.querySelectorAll('.pos-cat-tab').forEach((tab) => {
@@ -222,7 +223,7 @@ function bindEvents() {
       const ok = await confirmDialog(t('confirm_delete_prod', { name: delBtn.dataset.name }));
       if (!ok) return;
       try {
-        await window.gymAPI.deletePosProduct(Number(delBtn.dataset.id));
+        unwrapIpc(await window.gymAPI.deletePosProduct(Number(delBtn.dataset.id)), {});
         showToast('success', t('toast_deleted'), t('msg_prod_deleted'));
         await loadProducts();
       } catch {
@@ -276,7 +277,7 @@ function bindEvents() {
   });
 }
 
-// ─── Add / Edit Product Modal ────────────────────────────────────────────────
+// Add / Edit Product Modal
 function openProductModal(product = null) {
   const isEdit = !!product;
   const html = `
@@ -296,7 +297,7 @@ function openProductModal(product = null) {
         </div>
         <div class="form-group">
           <label class="form-label">${t('lbl_price_dzd')} <span class="req">*</span></label>
-          <input class="glass-field" type="number" name="price" min="0" step="10" value="${product?.price ?? ''}" required placeholder="350" />
+          <input class="glass-field" type="number" name="price" min="0" step="any" value="${product?.price ?? ''}" required placeholder="350" />
         </div>
         <div class="form-group form-col-2">
           <label class="form-label">${t('lbl_stock_qty')} <span class="req">*</span></label>
@@ -332,14 +333,4 @@ function openProductModal(product = null) {
       showToast('error', t('toast_error'), t('toast_error'));
     }
   });
-}
-
-function escHtml(v) {
-  return String(v ?? '').replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
-}
-
-function escAttr(v) {
-  return String(v ?? '').replace(/"/g, '&quot;');
 }

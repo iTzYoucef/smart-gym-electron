@@ -7,16 +7,14 @@ import { initSubscriptions, openSubModal } from './subscriptions.js';
 import { initAttendance, destroyAttendance, bindTopbarBarcode, openHardwareSettingsModal, refreshHardwareBadge, openDayPassModal } from './attendance.js';
 import { initAiCoach, refreshApiKeyBadge } from './aiCoach.js';
 import { initPos } from './pos.js';
-import { initAuth, initTeamView, getAuthUser, forceSessionExpiredLogout } from './auth.js';
+import { initAuth, initTeamView, getAuthUser, forceSessionExpiredLogout, openChangeAdminPasswordModal } from './auth.js';
 import { initAuditView } from './audit.js';
 import { initSettings, hydrateSettingsFromServer, hydratePublicBranding, applySavedVisualPrefs } from './settings.js';
 import { t, applyStaticTranslations, toggleLang, getLang } from './i18n.js';
 import { svgIcon } from './icons.js';
 import { SoundFX } from './sounds.js';
 
-// ═══════════════════════════════════════════════════════════
 // VIEW METADATA
-// ═══════════════════════════════════════════════════════════
 function getViewMeta(viewId) {
   const map = {
     dashboard:     ['view_dashboard_title', 'view_dashboard_sub'],
@@ -37,9 +35,7 @@ function getViewMeta(viewId) {
 const _initialized = new Set();
 let _activeView    = 'dashboard';
 
-// ═══════════════════════════════════════════════════════════
 // NAVIGATION
-// ═══════════════════════════════════════════════════════════
 function setupNavigation() {
   const navItems   = document.querySelectorAll('.nav-item');
   const views      = document.querySelectorAll('.view-container');
@@ -111,9 +107,7 @@ async function activateView(viewId) {
   }
 }
 
-// ═══════════════════════════════════════════════════════════
 // SYSTEM STATUS & BACKUP
-// ═══════════════════════════════════════════════════════════
 async function hydrateSystemStatus() {
   const dotEl        = document.getElementById('db-status-dot');
   const statusTextEl = document.getElementById('db-status-text');
@@ -153,10 +147,13 @@ function bindBackupButton() {
   });
 }
 
-// ═══════════════════════════════════════════════════════════
 // MODAL SYSTEM
-// ═══════════════════════════════════════════════════════════
 let _modalCloseTimer = null;
+let _modalOpener = null;
+
+export function isModalOpen() {
+  return Boolean(document.getElementById('modal-overlay')?.classList.contains('visible'));
+}
 
 export function openModal(title, bodyHtml) {
   const overlay    = document.getElementById('modal-overlay');
@@ -169,6 +166,13 @@ export function openModal(title, bodyHtml) {
     _modalCloseTimer = null;
   }
 
+  if (isModalOpen()) {
+    // Replacing an open modal: let its owner release cameras, charts and pending work.
+    window.dispatchEvent(new CustomEvent('modal-closed'));
+  } else {
+    _modalOpener = document.activeElement;
+  }
+
   modalTitle.textContent = title;
   modalBody.innerHTML    = bodyHtml;
 
@@ -179,8 +183,10 @@ export function openModal(title, bodyHtml) {
 
 export function closeModal() {
   const overlay = document.getElementById('modal-overlay');
-  if (!overlay) return;
+  if (!overlay || !isModalOpen()) return;
   overlay.classList.remove('visible');
+  if (_modalOpener?.isConnected) _modalOpener.focus?.({ preventScroll: true });
+  _modalOpener = null;
   window.dispatchEvent(new CustomEvent('modal-closed'));
   if (_modalCloseTimer) clearTimeout(_modalCloseTimer);
   _modalCloseTimer = setTimeout(() => {
@@ -190,9 +196,7 @@ export function closeModal() {
   }, 160);
 }
 
-// ═══════════════════════════════════════════════════════════
 // SHARED HELPERS (exported)
-// ═══════════════════════════════════════════════════════════
 export function unwrapIpc(res, fallback = []) {
   if (res && typeof res === 'object' && !Array.isArray(res) && 'success' in res) {
     if (!res.success) throw new Error(res.error || 'IPC_ERROR');
@@ -201,10 +205,42 @@ export function unwrapIpc(res, fallback = []) {
   return res ?? fallback;
 }
 
-function escapeHtml(v) {
+export function escapeHtml(v) {
   return String(v ?? '').replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[c]));
+}
+
+export const escAttr = escapeHtml;
+
+/** Local calendar date (YYYY-MM-DD). toISOString() would return the UTC day. */
+export function localDateStr(d = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** wa.me needs the international form: 0550… becomes 213550…. */
+export function toWhatsAppNumber(phone) {
+  let digits = String(phone || '').replace(/\D/g, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  else if (digits.startsWith('0')) digits = `213${digits.slice(1)}`;
+  else if (/^[567]\d{8}$/.test(digits)) digits = `213${digits}`;
+  return digits;
+}
+
+/** Turns a technical AI error into something the receptionist can act on. */
+export function describeAiError(error) {
+  const raw = String(error || '');
+  const code = Number(/AI_HTTP_(\d{3})/.exec(raw)?.[1]);
+  if (raw === 'GEMINI_API_KEY_MISSING') return t('ai_missing_key_prompt');
+  if ([400, 401, 403].includes(code)) return t('ai_err_key');
+  if (code === 404) return t('ai_err_model');
+  if (code === 429) return t('ai_err_quota');
+  return t('ai_err_network');
+}
+
+export function openWhatsApp(phone, text) {
+  window.open(`https://wa.me/${toWhatsAppNumber(phone)}?text=${encodeURIComponent(text)}`, '_blank');
 }
 
 export function renderAvatarHtml(fullName, photoPath, colorClass = 'avatar-cyan', sizeClass = '') {
@@ -223,9 +259,7 @@ export function renderAvatarHtml(fullName, photoPath, colorClass = 'avatar-cyan'
   return `<span class="avatar avatar-circle ${colorClass} ${sizeClass}">${initials}</span>`;
 }
 
-// ═══════════════════════════════════════════════════════════
 // TOAST SYSTEM
-// ═══════════════════════════════════════════════════════════
 export function showToast(type, title, message, duration = 4000, action = null) {
   const container = document.getElementById('toast-container');
   if (!container) return;
@@ -266,33 +300,31 @@ export function showToast(type, title, message, duration = 4000, action = null) 
   setTimeout(dismiss, duration);
 }
 
-// ═══════════════════════════════════════════════════════════
 // CONFIRM DIALOG
-// ═══════════════════════════════════════════════════════════
-export function confirmDialog(message) {
+export function confirmDialog(message, { confirmLabel = t('btn_confirm_delete') } = {}) {
   return new Promise(resolve => {
     const html = `
       <div class="confirm-body">
         <p>${escapeHtml(message)}</p>
         <div class="modal-footer">
           <button class="glass-btn" id="confirm-cancel">${t('btn_cancel')}</button>
-          <button class="glass-btn glass-btn-danger" id="confirm-ok">${t('btn_confirm_delete')}</button>
+          <button class="glass-btn glass-btn-danger" id="confirm-ok">${escapeHtml(confirmLabel)}</button>
         </div>
       </div>
     `;
     openModal(t('confirm_title'), html);
-    document.getElementById('confirm-cancel').addEventListener('click', () => { closeModal(); resolve(false); });
-    document.getElementById('confirm-ok')    .addEventListener('click', () => { closeModal(); resolve(true);  });
+    // Any other way of closing (Escape, X, backdrop) counts as "no"; a settled promise ignores it.
+    window.addEventListener('modal-closed', () => resolve(false), { once: true });
+    document.getElementById('confirm-cancel').addEventListener('click', closeModal);
+    document.getElementById('confirm-ok').addEventListener('click', () => { resolve(true); closeModal(); });
+    document.getElementById('confirm-cancel').focus();
   });
 }
 
-// ═══════════════════════════════════════════════════════════
-// THEME SYSTEM (iOS 26 Dark / Light Liquid Glass)
-// ═══════════════════════════════════════════════════════════
+// Theme system
 export function getSavedTheme() {
   try {
-    const t = localStorage.getItem('smartgym-theme');
-    return t === 'light' ? 'light' : 'dark';
+    return localStorage.getItem('smartgym-theme') === 'light' ? 'light' : 'dark';
   } catch {
     return 'dark';
   }
@@ -302,12 +334,10 @@ export function applyTheme(theme) {
   const next = theme === 'light' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', next);
   try { localStorage.setItem('smartgym-theme', next); } catch {}
-
-  const iconEl  = document.getElementById('theme-toggle-icon');
+  const iconEl = document.getElementById('theme-toggle-icon');
   const labelEl = document.getElementById('theme-toggle-label');
-  if (iconEl)  iconEl.innerHTML    = next === 'light' ? svgIcon('moon', 15) : svgIcon('sun', 15);
+  if (iconEl) iconEl.innerHTML = svgIcon(next === 'light' ? 'moon' : 'sun', 15);
   if (labelEl) labelEl.textContent = next === 'light' ? t('theme_dark') : t('theme_light');
-
   window.dispatchEvent(new CustomEvent('theme-changed', { detail: { theme: next } }));
 }
 
@@ -316,9 +346,7 @@ function toggleTheme() {
   applyTheme(current === 'light' ? 'dark' : 'light');
 }
 
-// ═══════════════════════════════════════════════════════════
 // GLOBAL EVENT WIRING
-// ═══════════════════════════════════════════════════════════
 function setupGlobalEvents() {
   document.getElementById('modal-overlay')?.addEventListener('click', (e) => {
     if (e.target.id === 'modal-overlay') closeModal();
@@ -327,8 +355,8 @@ function setupGlobalEvents() {
   document.getElementById('modal-close')?.addEventListener('click', closeModal);
 
   document.getElementById('btn-lang-toggle')?.addEventListener('click', toggleLang);
-  document.getElementById('btn-login-lang-toggle')?.addEventListener('click', toggleLang);
   document.getElementById('btn-theme-toggle')?.addEventListener('click', toggleTheme);
+  document.getElementById('btn-login-lang-toggle')?.addEventListener('click', toggleLang);
 
   window.addEventListener('lang-changed', () => {
     const meta = getViewMeta(_activeView);
@@ -351,19 +379,22 @@ function setupGlobalEvents() {
   });
   document.getElementById('btn-lock-screen')?.addEventListener('click', openPrivacyLock);
   bindPrivacyLockEvents();
+  window.addEventListener('ai-settings-updated', refreshApiKeyBadge);
 
   document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+    // e.code is the physical key, so shortcuts also work with the Arabic layout.
+    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyL') {
       e.preventDefault();
       openPrivacyLock();
       return;
     }
     if (e.key === 'Escape') { closeModal(); return; }
+    if (!getAuthUser() || isPrivacyLocked()) return;
 
     const tag = document.activeElement?.tagName;
     const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 
-    if (e.key === 'F2' || (e.key === '/' && !isTyping)) {
+    if (e.key === 'F2' || (e.code === 'Slash' && !e.shiftKey && !isTyping && !isModalOpen())) {
       e.preventDefault();
       const scan = document.getElementById('barcode-quick-scan');
       scan?.focus();
@@ -371,13 +402,14 @@ function setupGlobalEvents() {
       return;
     }
 
-    if (e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
+    const digit = /^(?:Digit|Numpad)([1-4])$/.exec(e.code)?.[1];
+    if (e.altKey && digit) {
       e.preventDefault();
-      if (!getAuthUser()) return;
-      if (e.key === '1') { openMemberModal(null); return; }
-      if (e.key === '2') { openSubModal(); return; }
+      if (isModalOpen()) return;
+      if (digit === '1') { openMemberModal(null); return; }
+      if (digit === '2') { openSubModal(); return; }
       const map = { '3': 'attendance', '4': 'ai-coach' };
-      document.querySelector(`.nav-item[data-view="${map[e.key]}"]`)?.click();
+      document.querySelector(`.nav-item[data-view="${map[digit]}"]`)?.click();
     }
   });
 
@@ -407,10 +439,13 @@ function setupGlobalEvents() {
   });
 }
 
-// ═══════════════════════════════════════════════════════════
 // QUICK RECEPTION LOCK / PRIVACY MODE (Ctrl+L)
-// ═══════════════════════════════════════════════════════════
 let _lockClockTimer = null;
+const LOCK_FLAG = 'smartgym-locked'; // sessionStorage survives a reload, so reloading cannot unlock
+
+function isPrivacyLocked() {
+  return !document.getElementById('privacy-lock-overlay')?.classList.contains('hidden');
+}
 
 function openPrivacyLock() {
   const overlay = document.getElementById('privacy-lock-overlay');
@@ -437,6 +472,7 @@ function openPrivacyLock() {
   if (pwInp) pwInp.value = '';
   if (errEl) errEl.classList.add('hidden');
   overlay.classList.remove('hidden');
+  try { sessionStorage.setItem(LOCK_FLAG, '1'); } catch {}
 
   const tick = () => {
     const lt = document.getElementById('lock-live-time');
@@ -452,6 +488,7 @@ function openPrivacyLock() {
 function closePrivacyLock() {
   const overlay = document.getElementById('privacy-lock-overlay');
   if (overlay) overlay.classList.add('hidden');
+  try { sessionStorage.removeItem(LOCK_FLAG); } catch {}
   clearInterval(_lockClockTimer);
   _lockClockTimer = null;
   resetIdleTimer();
@@ -512,9 +549,7 @@ function bindPrivacyLockEvents() {
   });
 }
 
-// ═══════════════════════════════════════════════════════════
 // SMART SESSION EXPIRY & INACTIVITY AUTO-LOCK
-// ═══════════════════════════════════════════════════════════
 let _sessionExpiresAt = null;
 let _sessionCheckTimer = null;
 let _idleLockTimer = null;
@@ -553,12 +588,17 @@ function startSessionMonitors(sessionInfo = {}) {
       window.addEventListener(ev, resetIdleTimer, { passive: true });
     });
     window.addEventListener('session-settings-updated', resetIdleTimer);
-    window.addEventListener('session-ended', stopSessionMonitors);
+    window.addEventListener('session-ended', () => {
+      stopSessionMonitors();
+      // Messages and their buttons belong to the user who just left.
+      document.getElementById('toast-container')?.replaceChildren();
+    });
   }
   resetIdleTimer();
 }
 
 function stopSessionMonitors() {
+  try { sessionStorage.removeItem(LOCK_FLAG); } catch {}
   _sessionExpiresAt = null;
   clearInterval(_sessionCheckTimer);
   clearTimeout(_idleLockTimer);
@@ -566,9 +606,7 @@ function stopSessionMonitors() {
   _idleLockTimer = null;
 }
 
-// ═══════════════════════════════════════════════════════════
 // BOOT
-// ═══════════════════════════════════════════════════════════
 document.addEventListener('DOMContentLoaded', async () => {
   applyStaticTranslations();
   applyTheme(getSavedTheme());
@@ -586,7 +624,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     await hydrateSettingsFromServer();
     await initDashboard();
     startSessionMonitors(sessionInfo);
-    if (sessionInfo?.isRestored && sessionInfo?.reopenBehavior === 'password_only') {
+    if (sessionInfo?.defaultPassword) {
+      showToast('warning', t('toast_warning'), t('msg_default_pw'), 12000, {
+        label: t('btn_change_now'),
+        onClick: openChangeAdminPasswordModal,
+      });
+    }
+    let wasLocked = false;
+    try { wasLocked = sessionStorage.getItem(LOCK_FLAG) === '1'; } catch {}
+    if (sessionInfo?.isRestored && (wasLocked || sessionInfo?.reopenBehavior === 'password_only')) {
       openPrivacyLock();
     } else {
       setTimeout(() => document.getElementById('barcode-quick-scan')?.focus(), 120);

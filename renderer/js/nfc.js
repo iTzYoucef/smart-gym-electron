@@ -1,15 +1,9 @@
 // renderer/js/nfc.js
 // NFC Card Programmer & UID Binder Modal (PC/SC + Instant HID/UID Mode)
 
-import { openModal, closeModal, showToast, renderAvatarHtml, unwrapIpc } from './app.js';
+import { openModal, closeModal, showToast, renderAvatarHtml, unwrapIpc, escapeHtml as escHtml } from './app.js';
 import { t } from './i18n.js';
 import { SoundFX } from './sounds.js';
-
-function escHtml(v) {
-  return String(v ?? '').replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
-}
 
 export async function openNfcWriterModal(preselectedMember = null) {
   let readerStatus = { connected: false, readerName: '' };
@@ -146,15 +140,17 @@ export async function openNfcWriterModal(preselectedMember = null) {
     if (btn) btn.disabled = true;
     if (promptEl) promptEl.textContent = t('nfc_waiting_tap');
     try {
-      const res = unwrapIpc(await window.gymAPI.writeNfcMemberCard({
-        memberId: activeMember.id,
-        barcode: activeMember.barcode,
-        memberName: activeMember.full_name,
+      // Not unwrapped: a failed write carries the reason (canceled, timeout, …).
+      const target = activeMember;
+      const res = await window.gymAPI.writeNfcMemberCard({
+        memberId: target.id,
+        barcode: target.barcode,
+        memberName: target.full_name,
         lockCard,
-      }), { success: false });
+      });
       if (res?.success) {
         SoundFX.playSuccess();
-        activeMember.nfc_uid = res.uid;
+        target.nfc_uid = res.uid;
         renderPreview();
         showResult(true, `${t('nfc_write_ok')} (UID: ${res.uid})`);
         showToast('success', t('toast_saved'), t('nfc_write_ok'));
@@ -182,10 +178,7 @@ export async function openNfcWriterModal(preselectedMember = null) {
       hidInput.value = '';
       if (!uid || !activeMember) return;
       try {
-        const res = unwrapIpc(await window.gymAPI.bindNfcUid({
-          memberId: activeMember.id,
-          uid,
-        }), { success: false });
+        const res = await window.gymAPI.bindNfcUid({ memberId: activeMember.id, uid });
         if (res?.success) {
           SoundFX.playSuccess();
           activeMember.nfc_uid = res.uid;
@@ -205,9 +198,10 @@ export async function openNfcWriterModal(preselectedMember = null) {
     });
   }
 
-  document.getElementById('btn-nfc-close')?.addEventListener('click', () => {
+  // However the modal is closed, a later tap must not program a card for this member.
+  window.addEventListener('modal-closed', () => {
     if (typeof unsubDetect === 'function') { unsubDetect(); unsubDetect = null; }
     window.gymAPI?.cancelNfcWrite?.();
-    closeModal();
-  });
+  }, { once: true });
+  document.getElementById('btn-nfc-close')?.addEventListener('click', closeModal);
 }

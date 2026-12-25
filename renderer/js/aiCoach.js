@@ -1,7 +1,7 @@
 // renderer/js/aiCoach.js
 // 100% Offline Expert Personal Trainer & Nutritionist Engine
 
-import { openModal, closeModal, showToast, confirmDialog, unwrapIpc, renderAvatarHtml } from './app.js';
+import { openModal, closeModal, showToast, confirmDialog, unwrapIpc, renderAvatarHtml, escapeHtml as escHtml, openWhatsApp, describeAiError } from './app.js';
 import { t, getLang, getDateLocale } from './i18n.js';
 import { svgIcon } from './icons.js';
 import { generateHybridPlan } from './coach-engine.js';
@@ -18,7 +18,7 @@ function resolveModeFromSettings() {
   return (raw === 'hybrid_cloud' || raw === 'cloud') ? 'cloud' : 'offline';
 }
 
-// ─── Entry point ─────────────────────────────────────────────────────────────
+// Entry point
 export async function initAiCoach() {
   activeAiMode = resolveModeFromSettings();
   if (!_boundEvents) {
@@ -27,7 +27,6 @@ export async function initAiCoach() {
       syncAiModePill();
       const sel = document.getElementById('ai-member-select');
       if (sel?.value) loadMemberHistory(Number(sel.value));
-      loadChurnRadar();
     });
     window.addEventListener('ai-settings-updated', () => {
       activeAiMode = resolveModeFromSettings();
@@ -36,7 +35,7 @@ export async function initAiCoach() {
     _boundEvents = true;
   }
   syncAiModePill();
-  await Promise.all([loadMembersDropdown(), refreshApiKeyBadge(), loadChurnRadar()]);
+  await Promise.all([loadMembersDropdown(), refreshApiKeyBadge()]);
 }
 
 function syncAiModePill() {
@@ -134,7 +133,7 @@ function renderMissingKeyPrompt() {
   });
 }
 
-// ─── Event Wiring ────────────────────────────────────────────────────────────
+// Event Wiring
 function bindEvents() {
   const picker      = document.getElementById('ai-member-picker');
   const searchInput = document.getElementById('ai-member-search');
@@ -224,32 +223,6 @@ function bindEvents() {
       shoulder: Boolean(document.getElementById('inj-shoulder')?.checked),
     };
 
-    let freshSettings = window.__gymSettings || {};
-    if (activeAiMode === 'cloud') {
-      try {
-        const loaded = unwrapIpc(await window.gymAPI.getAllSettings(), null);
-        if (loaded && typeof loaded === 'object') {
-          freshSettings = loaded;
-          window.__gymSettings = { ...window.__gymSettings, ...loaded, ai_mode: 'hybrid_cloud' };
-        }
-      } catch {}
-
-      const savedKey = String(freshSettings.ai_api_key || '').trim();
-      if (!savedKey) {
-        SoundFX.playError();
-        renderMissingKeyPrompt();
-        showToast('warning', t('toast_warning'), t('ai_missing_key_prompt'));
-        return;
-      }
-    }
-
-    const cloudCfg = {
-      mode: activeAiMode,
-      provider: freshSettings.ai_provider || 'gemini',
-      apiKey: String(freshSettings.ai_api_key || '').trim(),
-      customEndpoint: String(freshSettings.ai_custom_endpoint || '').trim(),
-    };
-
     setGenerating(true, activeAiMode);
     let result;
     try {
@@ -258,7 +231,10 @@ function bindEvents() {
         injuryFlags,
         member_name: member?.full_name || '',
         lang: getLang(),
-      }, cloudCfg);
+      }, {
+        mode: activeAiMode,
+        generate: (payload) => window.gymAPI.generateAiPlan({ ...payload, save: false }),
+      });
     } finally {
       setGenerating(false);
     }
@@ -273,13 +249,15 @@ function bindEvents() {
     const { plan, prompt_summary, source } = result;
     if (memberId) {
       try {
-        await window.gymAPI.saveCoachPlan({
+        unwrapIpc(await window.gymAPI.saveCoachPlan({
           member_id: memberId,
           plan,
           prompt_summary,
-        });
+        }), {});
         await loadMemberHistory(memberId);
-      } catch {}
+      } catch {
+        showToast('error', t('toast_error'), t('msg_plan_not_saved'));
+      }
     }
 
     let sourceBadge = t('ai_offline_source_badge');
@@ -303,7 +281,7 @@ function bindEvents() {
 
     if (source === 'fallback') {
       SoundFX.playWarning?.() ?? SoundFX.playSuccess();
-      showToast('warning', t('toast_warning'), t('ai_fallback_badge'));
+      showToast('warning', t('toast_warning'), `${t('ai_fallback_badge')} — ${describeAiError(result.fallbackReason)}`, 7000);
     } else {
       SoundFX.playSuccess();
       showToast('success', t('toast_success'), t('msg_plan_generated'));
@@ -341,7 +319,7 @@ function autoFillMemberFields(member) {
   if (goalEl)   goalEl.value   = member.goal || 'general_fitness';
 }
 
-// ─── Render Plan Result ──────────────────────────────────────────────────────
+// Render Plan Result
 function renderGeneratedPlan(plan, meta = {}) {
   const container = document.getElementById('ai-plan-output');
   if (!container) return;
@@ -366,20 +344,20 @@ function renderGeneratedPlan(plan, meta = {}) {
           </div>
           <div class="macro-pill macro-pro">
             <span>${t('ai_protein')}</span>
-            <strong>${macros.protein_g}g</strong>
+            <strong>${escHtml(macros.protein_g)}g</strong>
           </div>
           <div class="macro-pill macro-carb">
             <span>${t('ai_carbs')}</span>
-            <strong>${macros.carbs_g}g</strong>
+            <strong>${escHtml(macros.carbs_g)}g</strong>
           </div>
           <div class="macro-pill macro-fat">
             <span>${t('ai_fats')}</span>
-            <strong>${macros.fats_g}g</strong>
+            <strong>${escHtml(macros.fats_g)}g</strong>
           </div>
           ${macros.water_liters ? `
             <div class="macro-pill">
               <span>${t('ai_water')}</span>
-              <strong>${macros.water_liters}L</strong>
+              <strong>${escHtml(macros.water_liters)}L</strong>
             </div>
           ` : ''}
         </div>
@@ -415,9 +393,9 @@ function renderGeneratedPlan(plan, meta = {}) {
                 ${(day.exercises || []).map((ex) => `
                   <tr>
                     <td class="member-name">${escHtml(ex.name)}</td>
-                    <td class="mono">${ex.sets}</td>
+                    <td class="mono">${escHtml(ex.sets)}</td>
                     <td class="mono">${escHtml(ex.reps)}</td>
-                    <td class="mono text-muted">${ex.rest_seconds}${t('unit_sec')}</td>
+                    <td class="mono text-muted">${escHtml(ex.rest_seconds)}${t('unit_sec')}</td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -434,7 +412,7 @@ function renderGeneratedPlan(plan, meta = {}) {
           <div class="glass-card ai-meal-card">
             <div class="ai-meal-head">
               <strong>${escHtml(meal.meal_name)}</strong>
-              <span class="badge badge-active">${meal.calories} kcal</span>
+              <span class="badge badge-active">${escHtml(meal.calories)} kcal</span>
             </div>
             <ul class="ai-food-list">
               ${(meal.foods || []).map((f) => `<li>${escHtml(f)}</li>`).join('')}
@@ -485,14 +463,12 @@ function renderGeneratedPlan(plan, meta = {}) {
     ];
     const msg = lines.join('\n');
     try { await window.gymAPI.copyToClipboard(msg); } catch {}
-    const cleanPhone = String(meta.member?.phone || '').replace(/[^\d+]/g, '');
-    const url = cleanPhone ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}` : `https://wa.me/?text=${encodeURIComponent(msg)}`;
-    window.open(url, '_blank');
+    openWhatsApp(meta.member?.phone, msg);
     showToast('success', t('toast_saved'), t('msg_plan_copied'));
   });
 }
 
-// ─── Member Plan History ─────────────────────────────────────────────────────
+// Member Plan History
 async function loadMemberHistory(memberId) {
   const listEl = document.getElementById('ai-history-list');
   if (!listEl) return;
@@ -511,7 +487,7 @@ async function loadMemberHistory(memberId) {
       return `
         <div class="ai-history-item" data-plan-id="${row.id}">
           <div class="ai-history-info">
-            <div class="ai-history-summary">${escHtml(row.prompt_summary || 'خطة تدريبية')}</div>
+            <div class="ai-history-summary">${escHtml(row.prompt_summary || t('lbl_training_plan'))}</div>
             <div class="ai-history-date">${dateStr}</div>
           </div>
           <div class="row-actions">
@@ -581,52 +557,3 @@ function setGenerating(on, mode = 'offline') {
   if (btn) btn.disabled = on;
 }
 
-function escHtml(v) {
-  return String(v ?? '').replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
-}
-
-// ─── Smart Member Retention / Churn Risk Radar ───────────────────────────────
-async function loadChurnRadar() {
-  const listEl = document.getElementById('churn-radar-list');
-  const countEl = document.getElementById('churn-radar-count');
-  if (!listEl) return;
-
-  try {
-    const rows = unwrapIpc(await window.gymAPI.getChurnRadar(), []);
-    if (countEl) countEl.textContent = String(rows.length);
-    if (!rows.length) {
-      listEl.innerHTML = `<div class="ai-history-empty">${t('churn_empty')}</div>`;
-      return;
-    }
-
-    listEl.innerHTML = rows.map((r) => `
-      <div class="churn-row">
-        <div class="churn-left">
-          ${renderAvatarHtml(r.full_name, r.photo_path, 'avatar-amber')}
-          <div class="churn-info">
-            <strong class="churn-name">${escHtml(r.full_name)}</strong>
-            <span class="churn-meta num-ltr">${t('churn_absent_days', { d: r.days_absent || 10 })}</span>
-          </div>
-        </div>
-        <button type="button" class="glass-btn glass-btn-xs glass-btn-primary btn-churn-wa" data-phone="${escHtml(r.phone || '')}" data-name="${escHtml(r.full_name)}">
-          ${t('btn_wa_remind')}
-        </button>
-      </div>
-    `).join('');
-
-    listEl.querySelectorAll('.btn-churn-wa').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const gymName = window.__gymSettings?.gym_name || 'Smart Gym';
-        const name = btn.dataset.name || '';
-        const phone = String(btn.dataset.phone || '').replace(/[^\d+]/g, '');
-        const text = getLang() === 'en'
-          ? `Hi ${name}, we missed you at ${gymName}! Your membership is active — come back and keep your streak going!`
-          : `السلام عليكم ${name}، اشتقنا لتواجدك في ${gymName}! اشتراكك لا يزال سارياً، ننتظرك اليوم لمواصلة تمرينك.`;
-        const url = phone ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
-        window.open(url, '_blank');
-      });
-    });
-  } catch {}
-}

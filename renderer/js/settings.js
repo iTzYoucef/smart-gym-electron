@@ -1,8 +1,9 @@
 // renderer/js/settings.js
 // Comprehensive Settings View: Appearance, Gym Branding, Access Rules, Integrations & DB Backup/Restore
 
-import { showToast, confirmDialog, unwrapIpc, applyTheme, getSavedTheme } from './app.js';
+import { showToast, confirmDialog, unwrapIpc, applyTheme, getSavedTheme, escapeHtml as escHtml, escAttr } from './app.js';
 import { isAdmin } from './auth.js';
+import { testDoorAndNotify, refreshHardwareBadge } from './attendance.js';
 import { t, setLang, getLang } from './i18n.js';
 import { svgIcon } from './icons.js';
 import { SoundFX } from './sounds.js';
@@ -22,33 +23,32 @@ function hexToRgb(hex) {
 }
 
 export function applyAccentColor(color) {
-  const cleaned = /^#[0-9a-fA-F]{3,6}$/.test(String(color || '').trim())
-    ? String(color).trim()
-    : '#10b981';
+  const cleaned = /^#[0-9a-fA-F]{6}$/.test(String(color || '').trim())
+    ? String(color).trim().toUpperCase()
+    : '#4F9A68';
   const [r, g, b] = hexToRgb(cleaned);
   const dr = Math.max(0, Math.round(r * 0.84));
   const dg = Math.max(0, Math.round(g * 0.84));
   const db = Math.max(0, Math.round(b * 0.84));
+  const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
   const root = document.documentElement;
   root.style.setProperty('--accent-color', cleaned);
   root.style.setProperty('--accent-hover', `rgb(${dr}, ${dg}, ${db})`);
+  root.style.setProperty('--accent-foreground', luminance > 0.58 ? '#172019' : '#FFFFFF');
   root.style.setProperty('--accent-emerald', cleaned);
-  root.style.setProperty('--accent-cyan', cleaned);
-  root.style.setProperty('--accent-violet', cleaned);
   root.style.setProperty('--accent-rgb', `${r}, ${g}, ${b}`);
   root.style.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b}, 0.14)`);
   root.style.setProperty('--accent-soft-hover', `rgba(${r}, ${g}, ${b}, 0.22)`);
   root.style.setProperty('--accent-border', `rgba(${r}, ${g}, ${b}, 0.42)`);
-  root.style.setProperty('--accent-glow', `rgba(${r}, ${g}, ${b}, 0.25)`);
+  root.style.setProperty('--accent-glow', 'transparent');
   try { localStorage.setItem('smartgym-accent', cleaned); } catch {}
 
   document.querySelectorAll('.accent-swatch').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.color?.toLowerCase() === cleaned.toLowerCase());
+    btn.classList.toggle('active', btn.dataset.color?.toUpperCase() === cleaned);
   });
   const customPicker = document.getElementById('set-accent-custom');
-  if (customPicker && customPicker.value.toLowerCase() !== cleaned.toLowerCase()) {
-    customPicker.value = cleaned;
-  }
+  if (customPicker && customPicker.value.toUpperCase() !== cleaned) customPicker.value = cleaned;
+
   window.dispatchEvent(new CustomEvent('theme-changed'));
 }
 
@@ -59,13 +59,17 @@ export function applySavedVisualPrefs() {
   } catch {}
 }
 
-export function applyGymBranding(settings) {
-  window.__gymSettings = { ...(window.__gymSettings || {}), ...settings };
+// Accepts a partial patch: always draw from the merged settings, so saving one
+// section (AI key, session...) never resets the name or logo.
+export function applyGymBranding(patch) {
+  const settings = { ...(window.__gymSettings || {}), ...patch };
+  window.__gymSettings = settings;
   const gymName = settings.gym_name || 'Smart Gym';
   document.querySelectorAll('.brand-name, .login-title').forEach((el) => {
     el.textContent = gymName;
   });
-  document.querySelectorAll('.brand-logo, .login-logo').forEach((el) => {
+  // The settings preview is excluded: it may show a new logo that is not saved yet.
+  document.querySelectorAll('.brand-logo:not(#set-logo-preview)').forEach((el) => {
     if (settings.gym_logo) {
       el.innerHTML = `<img src="${settings.gym_logo}" alt="Logo" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;" />`;
     } else {
@@ -89,7 +93,7 @@ export async function hydrateSettingsFromServer() {
     applyGymBranding(data);
     return data;
   } catch {
-    return {};
+    return null;
   }
 }
 
@@ -100,6 +104,11 @@ export async function initSettings() {
   }
   syncAppearanceButtons();
   const data = await hydrateSettingsFromServer();
+  if (!data) {
+    // Never show an empty form after a failed read: saving it would erase the logo and other values.
+    showToast('error', t('toast_error'), t('toast_error'));
+    return;
+  }
   populateSettingsForm(data);
   if (isAdmin()) {
     await loadSerialPortsIntoSelect(data.arduino_port || '');
@@ -115,14 +124,12 @@ function syncAppearanceButtons() {
   document.querySelectorAll('.set-lang-opt').forEach((b) => {
     b.classList.toggle('active', b.dataset.setLang === curLang);
   });
-  const curGlass = localStorage.getItem('smartgym-glass') || 'medium';
-  document.querySelectorAll('.set-glass-opt').forEach((b) => {
-    b.classList.toggle('active', b.dataset.glass === curGlass);
-  });
-  const curAccent = localStorage.getItem('smartgym-accent') || '#22d3ee';
+  const currentAccent = localStorage.getItem('smartgym-accent') || '#4F9A68';
   document.querySelectorAll('.accent-swatch').forEach((b) => {
-    b.classList.toggle('active', b.dataset.color?.toLowerCase() === curAccent.toLowerCase());
+    b.classList.toggle('active', b.dataset.color?.toUpperCase() === currentAccent.toUpperCase());
   });
+  const picker = document.getElementById('set-accent-custom');
+  if (picker && picker.value.toUpperCase() !== currentAccent.toUpperCase()) picker.value = currentAccent;
 }
 
 function populateSettingsForm(data) {
@@ -149,6 +156,7 @@ function populateSettingsForm(data) {
   setVal('set-ai-provider', data.ai_provider || 'gemini');
   setVal('set-ai-endpoint', data.ai_custom_endpoint || '');
   setVal('set-ai-key', data.ai_api_key || '');
+  setVal('set-ai-model', data.ai_model || '');
   document.getElementById('set-ai-endpoint-wrap')?.classList.toggle('hidden', data.ai_provider !== 'custom_compatible');
 
 const DEFAULT_SESSION_PACKAGES = [
@@ -223,6 +231,8 @@ async function loadSerialPortsIntoSelect(selectedPort = '') {
   if (!sel) return;
   try {
     const ports = unwrapIpc(await window.gymAPI.listSerialPorts(), []);
+    // Keep an unplugged controller selected, otherwise saving would silently drop it.
+    if (selectedPort && !ports.some((p) => p.path === selectedPort)) ports.unshift({ path: selectedPort });
     sel.innerHTML = `<option value="">${t('hw_sim_opt')}</option>` + ports.map((p) =>
       `<option value="${escAttr(p.path)}" ${p.path === selectedPort ? 'selected' : ''}>${escHtml(p.friendlyName || p.path)}</option>`
     ).join('');
@@ -230,7 +240,6 @@ async function loadSerialPortsIntoSelect(selectedPort = '') {
 }
 
 function bindSettingsEvents() {
-  // Theme & Lang quick switches
   document.querySelectorAll('.set-theme-opt').forEach((btn) => {
     btn.addEventListener('click', () => {
       applyTheme(btn.dataset.setTheme);
@@ -238,6 +247,7 @@ function bindSettingsEvents() {
     });
   });
 
+  // Theme & Lang quick switches
   document.querySelectorAll('.set-lang-opt').forEach((btn) => {
     btn.addEventListener('click', () => {
       setLang(btn.dataset.setLang);
@@ -245,7 +255,6 @@ function bindSettingsEvents() {
     });
   });
 
-  // Accent swatches + custom color picker
   document.getElementById('set-accent-swatches')?.addEventListener('click', async (e) => {
     const swatch = e.target.closest('.accent-swatch');
     if (!swatch) return;
@@ -253,7 +262,6 @@ function bindSettingsEvents() {
     applyAccentColor(color);
     try { await window.gymAPI.saveSettingsBatch({ accent_color: color }); } catch {}
   });
-
   document.getElementById('set-accent-custom')?.addEventListener('change', async (e) => {
     const color = e.target.value;
     applyAccentColor(color);
@@ -265,6 +273,7 @@ function bindSettingsEvents() {
   document.getElementById('btn-set-upload-logo')?.addEventListener('click', () => logoFile?.click());
   logoFile?.addEventListener('change', () => {
     const file = logoFile.files?.[0];
+    logoFile.value = ''; // allows choosing the same file again after removing it
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -280,6 +289,7 @@ function bindSettingsEvents() {
         _pendingLogoDataUrl = canvas.toDataURL('image/png');
         renderLogoPreview(_pendingLogoDataUrl);
       };
+      img.onerror = () => showToast('error', t('toast_error'), t('toast_error'));
       img.src = reader.result;
     };
     reader.readAsDataURL(file);
@@ -385,6 +395,7 @@ function bindSettingsEvents() {
         provider: document.getElementById('set-ai-provider')?.value || 'gemini',
         apiKey: document.getElementById('set-ai-key')?.value.trim() || '',
         customEndpoint: document.getElementById('set-ai-endpoint')?.value.trim() || '',
+        model: document.getElementById('set-ai-model')?.value.trim() || '',
       }), { ok: false });
       if (res?.ok) {
         SoundFX.playSuccess();
@@ -407,6 +418,7 @@ function bindSettingsEvents() {
       ai_provider: document.getElementById('set-ai-provider')?.value || 'gemini',
       ai_custom_endpoint: document.getElementById('set-ai-endpoint')?.value.trim() || '',
       ai_api_key: document.getElementById('set-ai-key')?.value.trim() || '',
+      ai_model: document.getElementById('set-ai-model')?.value.trim() || '',
     };
     try {
       const res = await window.gymAPI.saveSettingsBatch(patch);
@@ -438,6 +450,7 @@ function bindSettingsEvents() {
     try {
       const res = await window.gymAPI.saveSettingsBatch(patch);
       if (res?.success) {
+        await refreshHardwareBadge();
         showToast('success', t('toast_saved'), t('msg_settings_saved'));
       } else {
         showToast('error', t('toast_error'), t('toast_error'));
@@ -447,18 +460,7 @@ function bindSettingsEvents() {
     }
   });
 
-  document.getElementById('btn-set-test-gate')?.addEventListener('click', async () => {
-    try {
-      const res = await window.gymAPI.testDoorUnlock();
-      if (res?.hardware) {
-        showToast('success', 'Door Unlocked', t('msg_hw_door_sent', { port: res.port }));
-      } else {
-        showToast('success', 'Door Unlocked (Simulation)', t('msg_hw_door_sim'));
-      }
-    } catch {
-      showToast('error', t('toast_error'), t('toast_error'));
-    }
-  });
+  document.getElementById('btn-set-test-gate')?.addEventListener('click', testDoorAndNotify);
 
   // Section D-Auto: Automated Backups
   document.getElementById('btn-auto-backup-browse')?.addEventListener('click', async () => {
@@ -534,24 +536,19 @@ function bindSettingsEvents() {
   });
 
   document.getElementById('btn-set-restore-db')?.addEventListener('click', async () => {
-    const ok = await confirmDialog(t('confirm_restore_db'));
+    const ok = await confirmDialog(t('confirm_restore_db'), { confirmLabel: t('btn_confirm_restore') });
     if (!ok) return;
     try {
       const res = await window.gymAPI.restoreDb();
       if (res?.canceled) return;
-      if (res?.success) showToast('success', t('toast_success'), t('msg_restore_ok'));
-      else showToast('error', t('toast_error'), t('toast_error'));
+      if (res?.success) {
+        showToast('success', t('toast_success'), t('msg_restore_ok'));
+        setTimeout(() => window.location.reload(), 1200); // sign in again on the restored data
+      } else {
+        showToast('error', t('toast_error'), t('msg_restore_err'));
+      }
     } catch {
       showToast('error', t('toast_error'), t('toast_error'));
     }
   });
-}
-
-function escHtml(v) {
-  return String(v ?? '').replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
-}
-function escAttr(v) {
-  return String(v ?? '').replace(/"/g, '&quot;');
 }

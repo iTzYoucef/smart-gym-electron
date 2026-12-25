@@ -15,7 +15,9 @@ const int LED_PIN   = 8;
 const int RELAY_ACTIVE   = HIGH;
 const int RELAY_INACTIVE = LOW;
 
-const unsigned long UNLOCK_DURATION_MS = 4000; // 4 seconds
+const unsigned long DEFAULT_UNLOCK_DURATION_MS = 4000; // 4 seconds
+const unsigned long MAX_UNLOCK_DURATION_MS = 30000;
+unsigned long unlockDurationMs = DEFAULT_UNLOCK_DURATION_MS;
 
 String inputBuffer = "";
 bool isUnlocked = false;
@@ -56,7 +58,14 @@ void loop() {
     if (c == '\n' || c == '\r') {
       inputBuffer.trim();
       if (inputBuffer.equalsIgnoreCase("OPEN")) {
+        unlockDurationMs = DEFAULT_UNLOCK_DURATION_MS;
         triggerUnlock();
+      } else if (inputBuffer.startsWith("OPEN:")) {
+        long seconds = inputBuffer.substring(5).toInt();
+        if (seconds >= 1 && seconds <= 30) {
+          unlockDurationMs = (unsigned long)seconds * 1000UL;
+          triggerUnlock();
+        }
       }
       inputBuffer = "";
     } else {
@@ -65,7 +74,7 @@ void loop() {
   }
 
   // Non-blocking auto-lock after 4 seconds
-  if (isUnlocked && (millis() - unlockStartTime >= UNLOCK_DURATION_MS)) {
+  if (isUnlocked && (millis() - unlockStartTime >= unlockDurationMs)) {
     lockDoor();
   }
 }

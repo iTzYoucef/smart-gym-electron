@@ -270,111 +270,52 @@ export function generateOfflinePlan(input = {}) {
   };
 }
 
-function buildCloudPrompt(input, offlineRef) {
-  const isEn = input.lang === 'en';
-  const langLabel = isEn ? 'English' : 'Arabic';
-  return `You are a certified fitness & nutrition coach. Respond ONLY with valid JSON (no markdown fences) in ${langLabel} matching this exact schema:
-{
-  "calories_target": number,
-  "macros": { "protein_g": number, "carbs_g": number, "fats_g": number, "water_liters": number },
-  "workout_plan": [{ "day_name": string, "focus": string, "exercises": [{ "name": string, "sets": number, "reps": string, "rest_seconds": number }] }],
-  "diet_plan": [{ "meal_name": string, "calories": number, "foods": [string] }],
-  "coach_notes": [string]
-}
-Member profile: Gender=${input.gender || 'male'}, Age=${input.age || 25}, Weight=${input.weight_kg || 75}kg, Height=${input.height_cm || 175}cm, Activity=${input.activity_level || 'moderate'}, Goal=${input.goal || 'general_fitness'}, Days/wk=${input.workout_days || 4}, Diet=${input.diet_preference || 'standard'}, Injuries="${input.injuries || 'none'}" (flags: ${JSON.stringify(input.injuryFlags || {})}).
-Baseline target: ${offlineRef.plan.calories_target} kcal, P:${offlineRef.plan.macros.protein_g}g, C:${offlineRef.plan.macros.carbs_g}g, F:${offlineRef.plan.macros.fats_g}g. Use affordable Algerian/local foods.`;
-}
-
-function parseJsonSafe(rawText, offlineRef) {
-  let cleaned = String(rawText || '').replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
-  let obj;
-  try {
-    obj = JSON.parse(cleaned);
-  } catch {
-    const match = cleaned.match(/\{[\s\S]*\}/);
-    if (!match) throw new Error('INVALID_LLM_JSON');
-    obj = JSON.parse(match[0]);
-  }
-  if (!obj || !Array.isArray(obj.workout_plan) || !Array.isArray(obj.diet_plan)) {
+function normalizeCloudPlan(plan, offlineRef) {
+  if (!plan || !Array.isArray(plan.workout_plan) || !Array.isArray(plan.diet_plan)) {
     throw new Error('INVALID_LLM_SCHEMA');
   }
+  const base = offlineRef.plan;
+  const macros = plan.macros && typeof plan.macros === 'object' ? plan.macros : {};
+  const num = (v, fallback) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : fallback);
   return {
-    calories_target: Number(obj.calories_target) || offlineRef.plan.calories_target,
-    macros: obj.macros && typeof obj.macros === 'object' ? obj.macros : offlineRef.plan.macros,
-    workout_plan: obj.workout_plan,
-    diet_plan: obj.diet_plan,
-    coach_notes: Array.isArray(obj.coach_notes) ? obj.coach_notes : [],
+    calories_target: num(plan.calories_target, base.calories_target),
+    macros: {
+      protein_g: num(macros.protein_g, base.macros.protein_g),
+      carbs_g: num(macros.carbs_g, base.macros.carbs_g),
+      fats_g: num(macros.fats_g, base.macros.fats_g),
+      water_liters: num(macros.water_liters, base.macros.water_liters),
+    },
+    workout_plan: plan.workout_plan,
+    diet_plan: plan.diet_plan,
+    coach_notes: Array.isArray(plan.coach_notes) ? plan.coach_notes : [],
   };
 }
 
-export async function generateHybridPlan(input = {}, cloudCfg = {}) {
+/**
+ * Builds a plan, through the cloud provider when `cloud.generate` is given.
+ * The request itself runs in the main process: the page's CSP blocks network calls and
+ * the API key never has to reach the renderer.
+ */
+export async function generateHybridPlan(input = {}, { mode = 'offline', generate = null } = {}) {
   const offlineResult = generateOfflinePlan(input);
-  const mode = cloudCfg?.mode === 'cloud' || cloudCfg?.mode === 'hybrid_cloud' ? 'cloud' : 'offline';
-  const provider = cloudCfg?.provider || 'gemini';
-  const apiKey = String(cloudCfg?.apiKey || '').trim();
-  const customEndpoint = String(cloudCfg?.customEndpoint || '').trim();
-
-  if (mode !== 'cloud') {
-    return { ...offlineResult, source: 'offline' };
-  }
-  if (!apiKey) {
-    return { ...offlineResult, source: 'missing_key', error: 'API_KEY_MISSING' };
-  }
+  if (mode !== 'cloud' || !generate) return { ...offlineResult, source: 'offline' };
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return { ...offlineResult, source: 'fallback', fallbackReason: 'OFFLINE' };
   }
-
-  const prompt = buildCloudPrompt(input, offlineResult);
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 12000);
-
   try {
-    let rawText = '';
-    if (provider === 'gemini') {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
-          signal: ctrl.signal,
-        }
-      );
-      if (!res.ok) throw new Error(`HTTP_${res.status}`);
-      const json = await res.json();
-      rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    } else {
-      const url = provider === 'custom_compatible' && customEndpoint
-        ? customEndpoint
-        : 'https://api.openai.com/v1/chat/completions';
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({
-          model: 'gpt-4o-mini',
-          messages: [{ role: 'user', content: prompt }],
-          temperature: 0.5,
-        }),
-        signal: ctrl.signal,
-      });
-      if (!res.ok) throw new Error(`HTTP_${res.status}`);
-      const json = await res.json();
-      rawText = json?.choices?.[0]?.message?.content || '';
-    }
-
-    const cloudPlan = parseJsonSafe(rawText, offlineResult);
+    const res = await generate(input);
+    if (!res?.success) throw new Error(res?.error || 'AI_ERROR');
     return {
-      plan: cloudPlan,
-      prompt_summary: offlineResult.prompt_summary,
+      plan: normalizeCloudPlan(res.plan, offlineResult),
+      prompt_summary: res.prompt_summary || offlineResult.prompt_summary,
       source: 'cloud',
     };
   } catch (err) {
+    const reason = err?.message || 'NETWORK_ERROR';
     return {
       ...offlineResult,
-      source: 'fallback',
-      fallbackReason: err?.name === 'AbortError' ? 'TIMEOUT' : (err?.message || 'NETWORK_ERROR'),
+      source: reason === 'GEMINI_API_KEY_MISSING' ? 'missing_key' : 'fallback',
+      fallbackReason: reason,
     };
-  } finally {
-    clearTimeout(timer);
   }
 }

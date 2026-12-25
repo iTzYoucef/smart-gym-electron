@@ -1,7 +1,7 @@
 // renderer/js/audit.js
 // Admin-Only Audit & Activity Log View
 
-import { showToast, confirmDialog, unwrapIpc } from './app.js';
+import { showToast, confirmDialog, unwrapIpc, escapeHtml as escHtml, escAttr } from './app.js';
 import { isAdmin } from './auth.js';
 import { t, getDateLocale } from './i18n.js';
 
@@ -18,6 +18,17 @@ const ACTION_BADGE_MAP = {
   MEMBER_DELETE:    { cls: 'badge-expired', key: 'audit_type_member_delete' },
   SETTINGS:         { cls: 'badge-frozen',  key: 'audit_type_settings' },
   AUTH:             { cls: 'badge-none',    key: 'audit_type_auth' },
+  SESSION_START:    { cls: 'badge-none',    key: 'audit_type_session_start' },
+  SESSION_EXPIRED:  { cls: 'badge-none',    key: 'audit_type_session_expired' },
+  SUBSCRIPTION_DELETE: { cls: 'badge-expired', key: 'audit_type_subscription_delete' },
+  DAY_PASS_VOID:    { cls: 'badge-expired', key: 'audit_type_day_pass_void' },
+  POS_PRODUCT_ADD:  { cls: 'badge-info',    key: 'audit_type_pos_product_add' },
+  POS_PRODUCT_UPDATE:  { cls: 'badge-info', key: 'audit_type_pos_product_update' },
+  POS_PRODUCT_ARCHIVE: { cls: 'badge-expired', key: 'audit_type_pos_product_archive' },
+  NFC_CARD_WRITTEN: { cls: 'badge-info',    key: 'audit_type_nfc_card_written' },
+  DOOR_TEST_UNLOCK: { cls: 'badge-warning', key: 'audit_type_door_test_unlock' },
+  AUTO_BACKUP_COMPLETED: { cls: 'badge-frozen', key: 'audit_type_auto_backup' },
+  EXPORT:           { cls: 'badge-frozen',  key: 'audit_type_export' },
 };
 
 export async function initAuditView() {
@@ -75,7 +86,7 @@ function renderAuditLogs(logs) {
   tbody.innerHTML = logs.map((row) => {
     const meta = ACTION_BADGE_MAP[row.action_type] || { cls: 'badge-none', key: '' };
     const actionLabel = meta.key ? t(meta.key) : row.action_type;
-    const roleLabel = row.user_role === 'admin' ? t('role_admin') : row.user_role === 'coach' ? t('role_coach') : row.user_role;
+    const roleLabel = row.user_role === 'admin' ? t('role_admin') : row.user_role === 'coach' ? t('role_coach') : t('role_system');
     const dt = row.created_at
       ? new Date(row.created_at).toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
       : '—';
@@ -132,13 +143,4 @@ function bindAuditEvents() {
       loadAuditLogs();
     }
   });
-}
-
-function escHtml(v) {
-  return String(v ?? '').replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
-}
-function escAttr(v) {
-  return String(v ?? '').replace(/"/g, '&quot;');
 }

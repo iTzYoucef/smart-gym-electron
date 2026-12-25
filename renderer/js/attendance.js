@@ -1,7 +1,7 @@
 // renderer/js/attendance.js
 // Barcode check-in + Smart Visual & Voice Welcome Screen + Today's log
 
-import { openModal, closeModal, showToast, renderAvatarHtml, unwrapIpc } from './app.js';
+import { openModal, closeModal, showToast, renderAvatarHtml, unwrapIpc, escapeHtml as escHtml } from './app.js';
 import { isAdmin } from './auth.js';
 import { t, getDateLocale, translatePlanName } from './i18n.js';
 import { svgIcon } from './icons.js';
@@ -11,7 +11,7 @@ import { openNfcWriterModal } from './nfc.js';
 let _logRefreshTimer = null;
 let _inputsBound     = false;
 
-// ─── Entry point ─────────────────────────────────────────────────────────────
+// Entry point
 export function initAttendance() {
   if (!_inputsBound) {
     bindAttendanceInput();
@@ -32,7 +32,7 @@ export function destroyAttendance() {
   clearInterval(_logRefreshTimer);
 }
 
-// ─── Barcode input binding ───────────────────────────────────────────────────
+// Barcode input binding
 export function bindTopbarBarcode() {
   const input = document.getElementById('barcode-quick-scan');
   if (!input) return;
@@ -63,7 +63,7 @@ function bindAttendanceInput() {
   document.getElementById('btn-open-nfc-writer')?.addEventListener('click', () => openNfcWriterModal(null));
 }
 
-// ─── Core check-in logic ─────────────────────────────────────────────────────
+// Core check-in logic
 export async function processCheckin(barcode, options = {}) {
   let result;
   try {
@@ -98,11 +98,11 @@ export async function processCheckin(barcode, options = {}) {
     showCheckinNoSessionsWarning(result);
   } else {
     SoundFX.playError();
-    showCheckinError(result.error, result.member);
+    showCheckinError(result.error, result.member, result.subscription);
   }
 }
 
-// ─── Smart Visual & Voice Welcome Card (Active) ──────────────────────────────
+// Smart Visual & Voice Welcome Card (Active)
 function showCheckinSuccess(member, days, sub, door = null, isOverride = false) {
   const overlay = document.getElementById('checkin-overlay');
   if (!overlay) return;
@@ -114,9 +114,9 @@ function showCheckinSuccess(member, days, sub, door = null, isOverride = false) 
 
   speakEnglish(greetingText);
 
-  const doorBadgeHtml = door?.simulation
-    ? `<span class="door-unlocked-badge door-sim-mode">Door Unlocked ${svgIcon('unlock', 13)} <small>${t('checkin_sim_label')}</small></span>`
-    : `<span class="door-unlocked-badge">Door Unlocked ${svgIcon('unlock', 13)}</span>`;
+  const doorBadgeHtml = door?.unlocked === false
+    ? `<span class="badge badge-expired">${svgIcon('alert-triangle', 13)} ${t('door_failed')}</span>`
+    : `<span class="door-unlocked-badge ${door?.simulation ? 'door-sim-mode' : ''}">${t('door_unlocked')} ${svgIcon('unlock', 13)}${door?.simulation ? ` <small>${t('checkin_sim_label')}</small>` : ''}</span>`;
 
   const amountDue = Number(sub.amount_due || 0);
   const debtHtml = amountDue > 0
@@ -179,7 +179,7 @@ function showCheckinSuccess(member, days, sub, door = null, isOverride = false) 
   });
 }
 
-// ─── Amber Liquid Glass Cooldown Warning Card (24h Anti-Passback) ────────────
+// Amber Liquid Glass Cooldown Warning Card (24h Anti-Passback)
 function showCheckinCooldownWarning(result) {
   const overlay = document.getElementById('checkin-overlay');
   if (!overlay) return;
@@ -207,9 +207,9 @@ function showCheckinCooldownWarning(result) {
         <strong class="mono">${escHtml(lastTime)}</strong>
       </div>
       <div class="checkin-override-actions">
-        <button class="glass-btn glass-btn-warning" id="btn-checkin-override" type="button">
+        ${isAdmin() ? `<button class="glass-btn glass-btn-warning" id="btn-checkin-override" type="button">
           ${t('btn_manual_override')}
-        </button>
+        </button>` : ''}
         <button class="glass-btn checkin-dismiss" id="checkin-dismiss-btn" type="button">${t('btn_close')}</button>
       </div>
     </div>
@@ -224,7 +224,7 @@ function showCheckinCooldownWarning(result) {
   });
 }
 
-// ─── Amber/Red Warning Card (0 Sessions Remaining) ───────────────────────────
+// Amber/Red Warning Card (0 Sessions Remaining)
 function showCheckinNoSessionsWarning(result) {
   const overlay = document.getElementById('checkin-overlay');
   if (!overlay) return;
@@ -246,9 +246,9 @@ function showCheckinNoSessionsWarning(result) {
         <span class="badge badge-sessions sessions-zero">${t('sessions_remaining_pill', { rem: 0, total: sub.sessions_total ?? 0 })}</span>
       </div>
       <div class="checkin-override-actions">
-        <button class="glass-btn glass-btn-warning" id="btn-checkin-override-sessions" type="button">
+        ${isAdmin() ? `<button class="glass-btn glass-btn-warning" id="btn-checkin-override-sessions" type="button">
           ${t('btn_override_sessions')}
-        </button>
+        </button>` : ''}
         <button class="glass-btn checkin-dismiss" id="checkin-dismiss-btn" type="button">${t('btn_close')}</button>
       </div>
     </div>
@@ -263,8 +263,8 @@ function showCheckinNoSessionsWarning(result) {
   });
 }
 
-// ─── Red Liquid Glass Alert Card (Expired / Invalid / Frozen) ────────────────
-function showCheckinError(errorCode, member) {
+// Red Liquid Glass Alert Card (Expired / Invalid / Frozen)
+function showCheckinError(errorCode, member, sub = null) {
   const overlay = document.getElementById('checkin-overlay');
   if (!overlay) return;
 
@@ -272,6 +272,7 @@ function showCheckinError(errorCode, member) {
     not_found:     { title: t('err_not_found_title'), body: t('err_not_found_body'), voice: 'Access denied' },
     no_active_sub: { title: t('err_no_sub_title'),    body: t('err_no_sub_body', { name: member?.full_name || '' }), voice: 'Subscription expired' },
     frozen:        { title: t('err_frozen_title'),    body: t('err_frozen_body', { name: member?.full_name || '' }), voice: 'Subscription frozen' },
+    not_started:   { title: t('err_not_started_title'), body: t('err_not_started_body', { name: member?.full_name || '', date: sub?.start_date || '' }), voice: 'Subscription not started' },
     empty:         { title: t('err_empty_title'),     body: t('err_empty_body'), voice: 'Access denied' },
   };
   const msg = messages[errorCode] || { title: t('err_denied_title'), body: '', voice: 'Access denied' };
@@ -299,7 +300,7 @@ function showCheckinError(errorCode, member) {
   document.getElementById('checkin-dismiss-btn')?.addEventListener('click', () => hideOverlay(overlay));
 }
 
-// ─── Speech Synthesis (English Voice Greeting) ───────────────────────────────
+// Speech Synthesis (English Voice Greeting)
 let _cachedVoices = [];
 if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
   _cachedVoices = window.speechSynthesis.getVoices();
@@ -326,7 +327,7 @@ function speakEnglish(text) {
   }
 }
 
-// ─── Overlay utils ───────────────────────────────────────────────────────────
+// Overlay utils
 function showOverlay(overlay, duration) {
   if (overlay._hideCompleteTimer) {
     clearTimeout(overlay._hideCompleteTimer);
@@ -352,7 +353,7 @@ function hideOverlay(overlay) {
   }, 400);
 }
 
-// ─── Today's attendance log ───────────────────────────────────────────────────
+// Today's attendance log
 async function loadTodayLog() {
   try {
     const log   = unwrapIpc(await window.gymAPI.getTodayAttendance(), []);
@@ -386,18 +387,7 @@ async function loadTodayLog() {
   }
 }
 
-// ─── Web Audio alert beep (delegates to SoundFX) ─────────────────────────────
-function playAlertBeep() {
-  SoundFX.playError();
-}
-
-function escHtml(v) {
-  return String(v ?? '').replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
-}
-
-// ─── Hardware Settings & Door Relay UI ───────────────────────────────────────
+// Hardware Settings & Door Relay UI
 export async function refreshHardwareBadge() {
   const badge = document.getElementById('hardware-status-badge');
   if (!badge || !window.gymAPI?.getHardwareStatus) return;
@@ -407,10 +397,27 @@ export async function refreshHardwareBadge() {
       badge.textContent = t('hw_connected', { port: status.port });
       badge.className = 'badge badge-active hardware-sim-badge';
     } else {
-      badge.textContent = t('hw_offline');
+      badge.textContent = status.port ? t('hw_port_fault', { port: status.port }) : t('hw_offline');
       badge.className = 'badge badge-warning hardware-sim-badge';
     }
   } catch {}
+}
+
+/** Runs a door test and reports what really happened. */
+export async function testDoorAndNotify() {
+  try {
+    const res = unwrapIpc(await window.gymAPI.testDoorUnlock(), {});
+    await refreshHardwareBadge();
+    if (res.unlocked === false) {
+      showToast('error', t('door_failed'), t('msg_door_failed', { port: res.port || '—' }), 7000);
+    } else if (res.hardware) {
+      showToast('success', t('door_unlocked'), t('msg_hw_door_sent', { port: res.port }));
+    } else {
+      showToast('success', `${t('door_unlocked')} ${t('checkin_sim_label')}`, t('msg_hw_door_sim'));
+    }
+  } catch {
+    showToast('error', t('toast_error'), t('door_failed'));
+  }
 }
 
 export async function openHardwareSettingsModal() {
@@ -430,6 +437,8 @@ export async function openHardwareSettingsModal() {
 
   const buildPortOptions = (list, selected) => {
     const base = `<option value="">${t('hw_sim_opt')}</option>`;
+    // Keep an unplugged controller selected, otherwise saving would silently drop it.
+    if (selected && !list.some((p) => p.path === selected)) list = [{ path: selected }, ...list];
     return base + list.map((p) => `
       <option value="${escHtml(p.path)}" ${p.path === selected ? 'selected' : ''}>
         ${escHtml(p.friendlyName || p.path)}
@@ -441,7 +450,9 @@ export async function openHardwareSettingsModal() {
     <div class="modal-form">
       <div class="hardware-status-banner">
         <span class="badge ${status.connected ? 'badge-active' : 'badge-warning'}" id="hw-modal-badge">
-          ${status.connected ? t('hw_connected_short', { port: escHtml(status.port) }) : t('hw_offline')}
+          ${status.connected
+            ? t('hw_connected_short', { port: escHtml(status.port) })
+            : status.port ? t('hw_port_fault', { port: escHtml(status.port) }) : t('hw_offline')}
         </span>
         <span class="text-muted" style="font-size:0.78rem">Baud Rate: 9600</span>
       </div>
@@ -458,8 +469,8 @@ export async function openHardwareSettingsModal() {
       </div>
 
       <div class="modal-footer hw-modal-footer">
-        <button type="button" class="glass-btn glass-btn-primary" id="btn-hw-save">${t('hw_save_port')}</button>
-        <button type="button" class="glass-btn glass-btn-ai" id="btn-hw-test">${svgIcon('unlock', 14)} Test Door Unlock</button>
+        ${isAdmin() ? `<button type="button" class="glass-btn glass-btn-primary" id="btn-hw-save">${t('hw_save_port')}</button>` : ''}
+        <button type="button" class="glass-btn glass-btn-ai ${isAdmin() ? '' : 'hidden'}" id="btn-hw-test">${svgIcon('unlock', 14)} ${t('set_test_gate')}</button>
         <button type="button" class="glass-btn" id="btn-hw-close">${t('btn_close')}</button>
       </div>
     </div>
@@ -483,7 +494,7 @@ export async function openHardwareSettingsModal() {
   document.getElementById('btn-hw-save')?.addEventListener('click', async () => {
     try {
       const portVal = document.getElementById('hw-port-select')?.value || '';
-      await window.gymAPI.setHardwarePort(portVal);
+      unwrapIpc(await window.gymAPI.setHardwarePort(portVal), {});
       await refreshHardwareBadge();
       showToast('success', t('toast_saved'), portVal ? t('hw_port_saved', { port: portVal }) : t('hw_sim_enabled'));
       closeModal();
@@ -492,24 +503,12 @@ export async function openHardwareSettingsModal() {
     }
   });
 
-  document.getElementById('btn-hw-test')?.addEventListener('click', async () => {
-    try {
-      const res = await window.gymAPI.testDoorUnlock();
-      await refreshHardwareBadge();
-      if (res?.hardware) {
-        showToast('success', 'Door Unlocked', t('msg_hw_door_sent', { port: res.port }));
-      } else {
-        showToast('success', 'Door Unlocked (Simulation)', t('msg_hw_door_sim'));
-      }
-    } catch {
-      showToast('error', t('toast_error'), t('toast_error'));
-    }
-  });
+  document.getElementById('btn-hw-test')?.addEventListener('click', testDoorAndNotify);
 }
 
-// ─── Single-Session / Day-Pass Gate Unlock Modal ─────────────────────────────
+// Single-Session / Day-Pass Gate Unlock Modal
 export function openDayPassModal() {
-  const defaultPrice = Number(window.__gymSettings?.day_pass_price ?? 200) || 200;
+  const defaultPrice = Math.max(0, Number(window.__gymSettings?.day_pass_price ?? 200) || 0);
   const html = `
     <form id="day-pass-form" class="modal-form" autocomplete="off">
       <div class="form-group">
@@ -520,7 +519,7 @@ export function openDayPassModal() {
       <div class="form-group">
         <label class="form-label">${t('daypass_price_lbl')} <span class="req">*</span></label>
         <input class="glass-field mono" type="number" name="price" id="day-pass-price"
-          min="0" step="10" value="${defaultPrice}" required />
+          min="0" step="any" value="${defaultPrice}" required />
       </div>
       <div class="modal-footer">
         <button type="button" class="glass-btn" id="btn-cancel-day-pass">${t('btn_cancel')}</button>
@@ -554,12 +553,15 @@ export function openDayPassModal() {
       speakEnglish('Welcome');
       await refreshHardwareBadge();
       const simNote = res?.door?.simulation ? ` ${t('checkin_sim_label')}` : '';
+      if (res?.door?.unlocked === false) {
+        showToast('error', t('door_failed'), t('msg_door_failed', { port: res.door.port || '—' }), 7000);
+      }
       showToast(
         'success',
-        `${t('daypass_success_title')}${simNote}`,
+        res?.door?.unlocked === false ? t('toast_saved') : `${t('daypass_success_title')}${simNote}`,
         t('daypass_success_msg', { name: res.guest_name, val: Number(res.price).toLocaleString('en-US') }),
         8000,
-        {
+        isAdmin() ? {
           label: t('btn_undo'),
           onClick: async () => {
             try {
@@ -571,7 +573,7 @@ export function openDayPassModal() {
               showToast('error', t('toast_error'), t('toast_error'));
             }
           },
-        }
+        } : null
       );
     } catch {
       showToast('error', t('toast_error'), t('toast_error'));

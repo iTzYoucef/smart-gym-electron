@@ -4,13 +4,17 @@ dist/
 build/
 out/
 
-# مفاتيح الـ API والأسرار
+# مفاتيح الـ API والأسرار والإعدادات المحلية
 .env
 .env.local
+settings.json
 
 # قاعدة البيانات والصور التجريبية
 *.db
+*.db-wal
+*.db-shm
 *.db-journal
+*.sqlite
 member_photos/
 
 # ملفات النظام

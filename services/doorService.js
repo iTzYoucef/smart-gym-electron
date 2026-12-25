@@ -10,7 +10,12 @@ try {
 
 const BAUD_RATE = 9600;
 let settingsPath = path.join(__dirname, '..', 'settings.json');
+// Opening the port resets most Arduino boards; commands sent while they boot are lost.
+const BOOT_WAIT_MS = 2500;
+const READY_MARKER = 'SMART_GYM_DOOR_READY';
 let activePort = null;
+let opening = null; // { path, promise }
+let relayDurationSec = 4;
 let lastStatus = {
   connected: false,
   simulation: true,
@@ -73,20 +78,18 @@ function safeClosePort(port) {
 
 function setSavedPort(portPath) {
   const cleaned = String(portPath || '').trim();
+  if (cleaned && cleaned === getSavedPort() && activePort?.isOpen) return getStatus();
   writeSettings({ DOOR_SERIAL_PORT: cleaned });
-  if (activePort) {
-    safeClosePort(activePort);
-    activePort = null;
-  }
-  if (!cleaned) {
-    lastStatus = {
-      connected: false,
-      simulation: true,
-      port: '',
-      message: 'وضع المحاكاة (لم يتم تحديد منفذ)',
-    };
-  }
+  closeDoorPort();
+  setDisconnected(cleaned, cleaned ? 'جارٍ الاتصال بالمنفذ' : 'وضع المحاكاة (لم يتم تحديد منفذ)');
+  if (cleaned) connect();
   return getStatus();
+}
+
+function setRelayDurationSec(value) {
+  const parsed = Number.parseInt(value, 10);
+  relayDurationSec = Number.isFinite(parsed) ? Math.min(30, Math.max(1, parsed)) : 4;
+  return relayDurationSec;
 }
 
 function getStatus() {
@@ -97,86 +100,106 @@ function getStatus() {
   };
 }
 
-/**
- * Opens or reuses the configured SerialPort connection.
- */
-async function ensurePortOpen() {
-  const portPath = getSavedPort();
-  if (!SerialPort || !portPath) {
-    lastStatus = {
-      connected: false,
-      simulation: true,
-      port: portPath,
-      message: 'وضع المحاكاة (الأجهزة غير متصلة)',
-    };
-    return null;
-  }
+/** Simulation means "no port configured"; a configured port that fails is a fault. */
+function setDisconnected(portPath, message) {
+  lastStatus = { connected: false, simulation: !portPath, port: portPath, message };
+}
 
-  if (activePort && activePort.isOpen && activePort.path === portPath) {
-    return activePort;
-  }
-
-  if (activePort) {
-    safeClosePort(activePort);
-    activePort = null;
-  }
-
+function waitUntilReady(port) {
   return new Promise((resolve) => {
-    const port = new SerialPort({
-      path: portPath,
-      baudRate: BAUD_RATE,
-      autoOpen: false,
-    });
+    let received = '';
+    const finish = () => {
+      clearTimeout(timer);
+      port.off('data', onData);
+      port.off('close', finish);
+      port.resume(); // keep draining controller messages
+      resolve();
+    };
+    const onData = (chunk) => {
+      received = (received + chunk.toString('utf8')).slice(-200);
+      if (received.includes(READY_MARKER)) finish();
+    };
+    const timer = setTimeout(finish, BOOT_WAIT_MS);
+    port.on('data', onData);
+    port.on('close', finish);
+  });
+}
 
-    port.on('error', () => {
-      lastStatus = {
-        connected: false,
-        simulation: true,
-        port: portPath,
-        message: 'تعذر الاتصال بالمنفذ — وضع المحاكاة',
-      };
+function openPort(portPath) {
+  return new Promise((resolve) => {
+    const port = new SerialPort({ path: portPath, baudRate: BAUD_RATE, autoOpen: false });
+
+    // Late events of a replaced port must not touch the state of the current one.
+    const drop = (message) => {
+      if (activePort !== port) return;
       activePort = null;
-    });
+      setDisconnected(portPath, message);
+    };
+    port.on('error', () => drop('تعذر الاتصال بالمنفذ'));
+    port.on('close', () => drop('تم فصل المنفذ'));
 
-    port.on('close', () => {
-      activePort = null;
-      lastStatus = {
-        connected: false,
-        simulation: true,
-        port: portPath,
-        message: 'تم فصل المنفذ — وضع المحاكاة',
-      };
-    });
-
-    port.open((err) => {
+    port.open(async (err) => {
       if (err) {
-        lastStatus = {
-          connected: false,
-          simulation: true,
-          port: portPath,
-          message: 'الأجهزة غير متصلة — وضع المحاكاة',
-        };
+        if (getSavedPort() === portPath) setDisconnected(portPath, 'تعذر الاتصال بالمنفذ');
+        resolve(null);
+        return;
+      }
+      await waitUntilReady(port);
+      if (!port.isOpen || getSavedPort() !== portPath) {
+        safeClosePort(port);
         resolve(null);
         return;
       }
       activePort = port;
-      lastStatus = {
-        connected: true,
-        simulation: false,
-        port: portPath,
-        message: `متصل (${portPath})`,
-      };
+      lastStatus = { connected: true, simulation: false, port: portPath, message: `متصل (${portPath})` };
       resolve(port);
     });
   });
 }
 
 /**
- * Sends "OPEN\n" over Serial (9600 baud) to trigger the door relay.
- * Gracefully falls back to simulation mode if no hardware is connected.
+ * Opens or reuses the configured SerialPort connection. Concurrent callers share one attempt.
+ */
+async function ensurePortOpen() {
+  const portPath = getSavedPort();
+  if (!portPath || !SerialPort) {
+    setDisconnected(portPath, portPath ? 'مكتبة المنفذ التسلسلي غير متوفرة' : 'وضع المحاكاة (الأجهزة غير متصلة)');
+    return null;
+  }
+  if (activePort && activePort.isOpen && activePort.path === portPath) return activePort;
+  if (opening?.path === portPath) return opening.promise;
+
+  closeDoorPort();
+  const attempt = { path: portPath, promise: openPort(portPath) };
+  opening = attempt;
+  try {
+    return await attempt.promise;
+  } finally {
+    if (opening === attempt) opening = null;
+  }
+}
+
+/** Opens the port ahead of time so the first member does not wait for the controller to boot. */
+function connect() {
+  ensurePortOpen().catch(() => {});
+}
+
+/**
+ * Sends an unlock command with the configured pulse duration over Serial.
+ * Simulates success only when no port is configured; a faulty device reports unlocked: false.
  */
 async function unlockDoor() {
   const port = await ensurePortOpen();
+  const configured = getSavedPort();
+  if (!port && configured) {
+    return {
+      unlocked: false,
+      hardware: false,
+      simulation: false,
+      port: configured,
+      message: 'تعذر الاتصال بجهاز فتح الباب',
+    };
+  }
   if (!port) {
     return {
       unlocked: true,
@@ -188,20 +211,15 @@ async function unlockDoor() {
   }
 
   return new Promise((resolve) => {
-    port.write('OPEN\n', (err) => {
+    port.write(`OPEN:${relayDurationSec}\n`, (err) => {
       if (err) {
-        lastStatus = {
-          connected: false,
-          simulation: true,
-          port: getSavedPort(),
-          message: 'خطأ في الإرسال — وضع المحاكاة',
-        };
+        setDisconnected(getSavedPort(), 'خطأ في الإرسال');
         resolve({
-          unlocked: true,
+          unlocked: false,
           hardware: false,
-          simulation: true,
+          simulation: false,
           port: getSavedPort(),
-          message: 'تم فتح الباب (وضع المحاكاة)',
+          message: 'فشل إرسال أمر فتح الباب',
         });
         return;
       }
@@ -226,18 +244,13 @@ async function unlockDoor() {
       port.drain((drainErr) => {
         clearTimeout(drainTimer);
         if (drainErr) {
-          lastStatus = {
-            connected: false,
-            simulation: true,
-            port: getSavedPort(),
-            message: 'انقطع الاتصال أثناء الإرسال — وضع المحاكاة',
-          };
+          setDisconnected(getSavedPort(), 'انقطع الاتصال أثناء الإرسال');
           done({
-            unlocked: true,
+            unlocked: false,
             hardware: false,
-            simulation: true,
+            simulation: false,
             port: getSavedPort(),
-            message: 'تم فتح الباب (وضع المحاكاة)',
+            message: 'انقطع الاتصال أثناء إرسال أمر فتح الباب',
           });
           return;
         }
@@ -262,9 +275,11 @@ function closeDoorPort() {
 
 module.exports = {
   setSettingsDir,
+  connect,
   listPorts,
   getSavedPort,
   setSavedPort,
+  setRelayDurationSec,
   getStatus,
   unlockDoor,
   closeDoorPort,

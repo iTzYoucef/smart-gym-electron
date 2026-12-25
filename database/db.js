@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const Database = require('better-sqlite3');
 
 let dbInstance = null;
+let lastDbPath = null;
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -57,9 +58,15 @@ function runMigrations(db) {
   ensureColumn(db, 'attendance', 'checked_in_by', 'TEXT');
   // 3. Members: NFC card UID binding
   ensureColumn(db, 'members', 'nfc_uid', 'TEXT');
+  ensureColumn(db, 'members', 'last_reward_month', 'TEXT');
 
   // 3. Day passes: audit trail
   ensureColumn(db, 'day_passes', 'created_by', 'TEXT');
+  ensureColumn(db, 'day_passes', 'voided_at', 'TEXT');
+  ensureColumn(db, 'day_passes', 'voided_by', 'TEXT');
+  // Products are archived instead of deleted so POS sales keep their history.
+  ensureColumn(db, 'products', 'is_active', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn(db, 'users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0');
 }
 
 /**
@@ -72,7 +79,8 @@ function initDatabase(customPath) {
     return dbInstance;
   }
 
-  const dbPath = customPath || path.join(__dirname, '..', 'gym.db');
+  const dbPath = customPath || lastDbPath || path.join(__dirname, '..', 'gym.db');
+  lastDbPath = dbPath;
   const db = new Database(dbPath);
 
   db.pragma('foreign_keys = ON');
@@ -170,6 +178,15 @@ function initDatabase(customPath) {
       FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS member_followups (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL,
+      contacted_at TEXT NOT NULL,
+      contacted_by TEXT,
+      FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_followups_member_id ON member_followups(member_id);
+
     CREATE TABLE IF NOT EXISTS products (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
@@ -215,8 +232,8 @@ function initDatabase(customPath) {
   const existingAdmin = db.prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1").get();
   if (!existingAdmin) {
     db.prepare(`
-      INSERT INTO users (full_name, username, password_hash, role, is_active)
-      VALUES (?, ?, ?, 'admin', 1)
+      INSERT INTO users (full_name, username, password_hash, role, is_active, must_change_password)
+      VALUES (?, ?, ?, 'admin', 1, 0)
     `).run('المدير العام', 'admin', hashPassword('admin123'));
   }
 
@@ -239,6 +256,7 @@ function initDatabase(customPath) {
     ai_provider: 'gemini',
     ai_api_key: '',
     ai_custom_endpoint: '',
+    ai_model: '',
     enable_session_tracking: '0',
     default_monthly_sessions: '12',
     session_packages: JSON.stringify([

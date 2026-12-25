@@ -263,9 +263,9 @@ function buildPlanHtml({ member, plan, summary, lang = 'ar', gymBrand = {} }) {
       <div class="box-title">${isEn ? 'Daily Nutrition Targets' : 'الأهداف الغذائية اليومية'}</div>
       <div class="macros-row">
         <div class="macro-item"><span>${isEn ? 'Calories' : 'السعرات'}</span><strong>${Number(plan.calories_target || 0).toLocaleString('en-US')}</strong></div>
-        <div class="macro-item"><span>${isEn ? 'Protein' : 'بروتين'}</span><strong>${macros.protein_g}g</strong></div>
-        <div class="macro-item"><span>${isEn ? 'Carbs' : 'كارب'}</span><strong>${macros.carbs_g}g</strong></div>
-        <div class="macro-item"><span>${isEn ? 'Fats' : 'دهون'}</span><strong>${macros.fats_g}g</strong></div>
+        <div class="macro-item"><span>${isEn ? 'Protein' : 'بروتين'}</span><strong>${esc(macros.protein_g)}g</strong></div>
+        <div class="macro-item"><span>${isEn ? 'Carbs' : 'كارب'}</span><strong>${esc(macros.carbs_g)}g</strong></div>
+        <div class="macro-item"><span>${isEn ? 'Fats' : 'دهون'}</span><strong>${esc(macros.fats_g)}g</strong></div>
       </div>
     </div>
   </section>
@@ -349,7 +349,7 @@ async function exportPlanToPdf(parentWindow, payload) {
 
   const saveRes = await dialog.showSaveDialog(parentWindow, {
     title: 'تصدير خطة التدريب والتغذية (PDF)',
-    defaultPath: `SmartGym-${safeName}-${new Date().toISOString().split('T')[0]}.pdf`,
+    defaultPath: `SmartGym-${safeName}-${new Date().toLocaleDateString('en-CA')}.pdf`,
     filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
   });
 

@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; img-src 'self' data: gym-photo:;" />
   <title>Member Display — Smart Gym</title>
   <link rel="stylesheet" href="./css/style.css" />
   <style>
@@ -183,6 +185,78 @@
     @keyframes kioskPop {
       from { opacity: 0; transform: scale(0.94) translateY(10px); }
       to   { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    /* The member display shares the new Liquid Glass identity. */
+    body {
+      background:
+        radial-gradient(ellipse at 50% 0%, rgba(64, 126, 190, .22), transparent 42%),
+        radial-gradient(ellipse at 8% 90%, rgba(44, 175, 137, .13), transparent 35%),
+        #090d16;
+      color: #f4f7ff;
+      background-size: 140% 140%;
+      animation: kiosk-ambient-drift 30s ease-in-out infinite alternate;
+    }
+    @keyframes kiosk-ambient-drift {
+      from { background-position: 0% 0%, 100% 100%; }
+      to { background-position: 100% 35%, 0% 65%; }
+    }
+    @keyframes kiosk-panel-float {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-4px); }
+    }
+    .kiosk-drag-bar {
+      margin: 12px 14px 0;
+      border: 1px solid rgba(211, 228, 255, .13);
+      border-top-color: rgba(241, 248, 255, .2);
+      border-radius: 22px;
+      background: rgba(20, 29, 45, .66);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255,255,255,.1);
+      backdrop-filter: blur(24px) saturate(155%);
+      -webkit-backdrop-filter: blur(24px) saturate(155%);
+    }
+    .kiosk-brand-logo {
+      width: 44px; height: 44px; border-radius: 16px;
+      background: linear-gradient(145deg, #9af8d2, #39bea0 60%, #3979aa);
+      border: 0; color: #071b1d;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255,255,255,.7);
+    }
+    .kiosk-brand-name, .kiosk-clock { color: #f4f7ff; }
+    .kiosk-close-btn {
+      border-radius: 13px; color: #c2cce0;
+      background: rgba(255,255,255,.08); border-color: rgba(211,228,255,.14);
+    }
+    .kiosk-stage { gap: 24px; }
+    .kiosk-welcome-box, .kiosk-lb-box, .kiosk-checkin-card {
+      background: rgba(23, 31, 47, .64);
+      border: 1px solid rgba(211, 228, 255, .13);
+      border-top-color: rgba(241, 248, 255, .2);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255,255,255,.08);
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
+    }
+    .kiosk-welcome-box, .kiosk-lb-box { border-radius: 24px; }
+    .kiosk-welcome-box { animation: kiosk-panel-float 6s ease-in-out infinite; }
+    .kiosk-big-time, .kiosk-lb-title, .kiosk-member-name { color: #f4f7ff; }
+    .kiosk-big-date, .kiosk-sub-info { color: #b5c0d5; }
+    .kiosk-lb-row {
+      border-radius: 16px;
+      background: rgba(255,255,255,.045);
+      border-color: rgba(211,228,255,.1);
+    }
+    .kiosk-lb-name { color: #f4f7ff; }
+    .kiosk-lb-meta { color: #7cf2c4; }
+    .kiosk-checkin-card { border-radius: 30px; }
+    .kiosk-checkin-card.is-granted { border-color: rgba(124, 242, 196, .48); }
+    .kiosk-checkin-card.is-denied { border-color: rgba(255, 126, 147, .5); }
+    .kiosk-avatar { border-color: rgba(211,228,255,.2); }
+    @media (max-width: 760px) {
+      .kiosk-drag-bar { margin: 8px 8px 0; padding: 10px 14px; }
+      .kiosk-stage { padding: 16px; }
+      .kiosk-welcome-box, .kiosk-lb-box { border-radius: 20px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      body, .kiosk-welcome-box, .kiosk-checkin-card { animation: none; }
     }
   </style>
 </head>

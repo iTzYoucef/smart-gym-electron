@@ -1,7 +1,7 @@
 // renderer/js/auth.js
 // Role-Based Authentication (Admin & Coach), Login Screen & Team Management
 
-import { openModal, closeModal, showToast, confirmDialog, unwrapIpc } from './app.js';
+import { openModal, closeModal, showToast, confirmDialog, unwrapIpc, escapeHtml as escHtml, escAttr } from './app.js';
 import { t } from './i18n.js';
 import { svgIcon } from './icons.js';
 
@@ -45,10 +45,11 @@ export function showLoginOverlay() {
   setTimeout(() => document.getElementById('login-username')?.focus(), 80);
 }
 
-function hideLoginOverlay() {
+function hideLoginOverlay(immediate = false) {
   const overlay = document.getElementById('login-overlay');
   overlay?.classList.remove('visible');
-  setTimeout(() => overlay?.classList.add('hidden'), 260);
+  if (immediate) overlay?.classList.add('hidden');
+  else setTimeout(() => overlay?.classList.add('hidden'), 260);
 }
 
 export function forceSessionExpiredLogout() {
@@ -146,7 +147,8 @@ export async function initAuth(onAuthenticated) {
     if (restored?.restored && restored?.user) {
       _currentUser = restored.user;
       applyRolePermissions(_currentUser);
-      hideLoginOverlay();
+      // Immediately: the privacy lock refuses to open while the login screen is still visible.
+      hideLoginOverlay(true);
       if (typeof onAuthenticated === 'function') {
         await onAuthenticated(_currentUser, {
           expiresAt: restored.expiresAt,
@@ -162,9 +164,7 @@ export async function initAuth(onAuthenticated) {
   showLoginOverlay();
 }
 
-// ═══════════════════════════════════════════════════════════
 // TEAM & COACHES MANAGEMENT (ADMIN ONLY)
-// ═══════════════════════════════════════════════════════════
 export async function initTeamView() {
   if (!isAdmin()) return;
   if (!_teamBound) {
@@ -345,7 +345,7 @@ function openResetCoachPasswordModal(id, name) {
   });
 }
 
-function openChangeAdminPasswordModal() {
+export function openChangeAdminPasswordModal() {
   const html = `
     <form id="admin-pw-form" class="modal-form" autocomplete="off">
       <div class="form-group">
@@ -380,14 +380,4 @@ function openChangeAdminPasswordModal() {
       showToast('error', t('toast_error'), t('toast_error'));
     }
   });
-}
-
-function escHtml(v) {
-  return String(v ?? '').replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
-}
-
-function escAttr(v) {
-  return String(v ?? '').replace(/"/g, '&quot;');
 }

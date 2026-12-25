@@ -1,9 +1,16 @@
 const fs = require('fs');
 const path = require('path');
 const { GoogleGenAI, Type } = require('@google/genai');
+const { getDb } = require('../database/db');
 
 let settingsPath = path.join(__dirname, '..', 'settings.json');
-const MODEL_NAME = 'gemini-2.5-flash';
+// gemini-2.5-flash was shut down on 2026-12-01; this is Google's documented replacement.
+const DEFAULT_MODELS = {
+  gemini: 'gemini-3.5-flash-lite',
+  openai: 'gpt-4o-mini',
+  custom_compatible: 'gpt-4o-mini',
+};
+const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
 
 function setSettingsDir(dirPath) {
   if (dirPath) {
@@ -56,17 +63,92 @@ function readSettingsFile() {
   }
 }
 
+function readDbAiSettings() {
+  try {
+    const db = getDb();
+    const rows = db.prepare(
+      "SELECT key, value FROM settings WHERE key IN ('ai_provider','ai_api_key','gemini_api_key','ai_custom_endpoint','ai_model')"
+    ).all();
+    const map = {};
+    for (const r of rows) map[r.key] = (r.value || '').trim();
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+function getAiConfig() {
+  const dbCfg = readDbAiSettings();
+  const fileCfg = readSettingsFile();
+  const provider = ['gemini', 'openai', 'custom_compatible'].includes(dbCfg.ai_provider)
+    ? dbCfg.ai_provider
+    : 'gemini';
+
+  const apiKey = provider === 'gemini'
+    ? (dbCfg.ai_api_key || dbCfg.gemini_api_key || fileCfg.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '').trim()
+    // Never fall back to the Gemini key here: it would be sent to another company's server.
+    : (dbCfg.ai_api_key || (provider === 'openai' ? process.env.OPENAI_API_KEY : '') || '').trim();
+
+  return {
+    provider,
+    apiKey,
+    customEndpoint: dbCfg.ai_custom_endpoint || '',
+    model: dbCfg.ai_model || DEFAULT_MODELS[provider],
+  };
+}
+
+/** Gemini key stored by older versions (separate setting / settings.json). */
+function getLegacyApiKey() {
+  return String(readDbAiSettings().gemini_api_key || readSettingsFile().GEMINI_API_KEY || '').trim();
+}
+
+// Self-hosted OpenAI-compatible servers often need no key.
+const needsKey = (cfg) => !(cfg.provider === 'custom_compatible' && cfg.customEndpoint);
+
+function openAiRequest(cfg, body, signal) {
+  const url = cfg.provider === 'custom_compatible' && cfg.customEndpoint ? cfg.customEndpoint : OPENAI_URL;
+  const headers = { 'Content-Type': 'application/json' };
+  if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`;
+  return fetch(url, { method: 'POST', headers, body: JSON.stringify({ model: cfg.model, ...body }), signal });
+}
+
+/** Sends one tiny request with the values currently typed in the settings form. */
+async function testConnection(input = {}) {
+  const provider = DEFAULT_MODELS[input.provider] ? input.provider : 'gemini';
+  const cfg = {
+    provider,
+    apiKey: String(input.apiKey || '').trim(),
+    customEndpoint: String(input.customEndpoint || '').trim(),
+    model: String(input.model || '').trim() || DEFAULT_MODELS[provider],
+  };
+  if (!cfg.apiKey && needsKey(cfg)) return { ok: false, error: 'API_KEY_EMPTY' };
+
+  const signal = AbortSignal.timeout(15000);
+  try {
+    const res = provider === 'gemini'
+      ? await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.apiKey },
+          body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with OK' }] }] }),
+          signal,
+        })
+      : await openAiRequest(cfg, { messages: [{ role: 'user', content: 'Reply OK' }], max_tokens: 5 }, signal);
+    return res.ok ? { ok: true } : { ok: false, error: `HTTP_${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err?.name === 'TimeoutError' ? 'TIMEOUT' : (err?.message || 'NETWORK_ERROR') };
+  }
+}
+
 /**
  * Returns the active Gemini API key from local settings or environment.
  * @returns {string}
  */
 function getApiKey() {
-  const settings = readSettingsFile();
-  return (settings.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '').trim();
+  return getAiConfig().apiKey;
 }
 
 /**
- * Saves the Gemini API key locally and updates process.env for immediate use.
+ * Saves the Gemini API key locally.
  * @param {string} apiKey
  */
 function setApiKey(apiKey) {
@@ -75,7 +157,6 @@ function setApiKey(apiKey) {
   settings.GEMINI_API_KEY = cleaned;
   fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
   fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf8');
-  process.env.GEMINI_API_KEY = cleaned;
   return { configured: Boolean(cleaned), masked: maskKey(cleaned) };
 }
 
@@ -86,9 +167,10 @@ function maskKey(key) {
 }
 
 function getApiKeyStatus() {
-  const key = getApiKey();
+  const cfg = getAiConfig();
+  const key = cfg.apiKey;
   return {
-    configured: Boolean(key),
+    configured: Boolean(key) || !needsKey(cfg),
     masked: maskKey(key),
   };
 }
@@ -168,19 +250,74 @@ function parseAiJson(text) {
   }
 }
 
-/**
- * Generates a structured workout and nutrition plan using Gemini 2.5 Flash.
- * @param {object} input
- */
-async function generateFitnessPlan(input) {
-  const apiKey = getApiKey();
-  if (!apiKey) {
+const PLAN_JSON_HINT = `Return ONLY valid JSON with exact keys:
+{
+  "calories_target": number,
+  "macros": { "protein_g": number, "carbs_g": number, "fats_g": number },
+  "workout_plan": [{ "day_name": string, "focus": string, "exercises": [{ "name": string, "sets": number, "reps": string, "rest_seconds": number }] }],
+  "diet_plan": [{ "meal_name": string, "foods": [string], "calories": number }],
+  "coach_notes": [string]
+}`;
+
+const INSIGHTS_JSON_HINT = `Return ONLY valid JSON with exact keys:
+{
+  "summary": string,
+  "recommendations": [{ "title": string, "action": string, "impact": string }]
+}`;
+
+async function callAiProvider({ prompt, schema, schemaHint, temperature = 0.4 }) {
+  const cfg = getAiConfig();
+  const { provider, apiKey, model } = cfg;
+  if (!apiKey && needsKey(cfg)) {
     const err = new Error('GEMINI_API_KEY_MISSING');
     err.code = 'GEMINI_API_KEY_MISSING';
     throw err;
   }
 
-  const ai = new GoogleGenAI({ apiKey });
+  if (provider === 'gemini') {
+    const ai = new GoogleGenAI({ apiKey });
+    const response = await ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: schema,
+        temperature,
+        abortSignal: AbortSignal.timeout(60000),
+      },
+    }).catch((err) => {
+      // The SDK puts the raw JSON response in the message; keep only the status.
+      throw err?.status ? new Error(`AI_HTTP_${err.status}`) : err;
+    });
+    const text = response.text;
+    if (!text) throw new Error('EMPTY_AI_RESPONSE');
+    return parseAiJson(text);
+  }
+
+  const res = await openAiRequest(cfg, {
+    temperature,
+    response_format: { type: 'json_object' },
+    messages: [
+      { role: 'system', content: schemaHint },
+      { role: 'user', content: prompt },
+    ],
+  }, AbortSignal.timeout(60000));
+  if (!res.ok) {
+    const err = new Error(`AI_HTTP_${res.status}`);
+    err.code = `AI_HTTP_${res.status}`;
+    throw err;
+  }
+  const json = await res.json();
+  const text = json?.choices?.[0]?.message?.content;
+  if (!text) throw new Error('EMPTY_AI_RESPONSE');
+  return parseAiJson(text);
+}
+
+/**
+ * Generates a structured workout and nutrition plan using the configured AI provider.
+ * @param {object} input
+ */
+async function generateFitnessPlan(input) {
   const isEn = input.lang === 'en';
 
   const genderLabel = isEn
@@ -195,12 +332,15 @@ async function generateFitnessPlan(input) {
   const days = Math.min(6, Math.max(3, Number(input.workout_days) || 4));
   const weight = input.weight_kg ? `${input.weight_kg} ${isEn ? 'kg' : 'كغ'}` : (isEn ? 'Unspecified' : 'غير محدد');
   const height = input.height_cm ? `${input.height_cm} ${isEn ? 'cm' : 'سم'}` : (isEn ? 'Unspecified' : 'غير محدد');
-  const injuries = (input.injuries || '').trim() || (isEn ? 'No injuries or special notes' : 'لا توجد إصابات أو ملاحظات خاصة');
+  const flagged = Object.entries(input.injuryFlags || {}).filter(([, on]) => on).map(([k]) => k);
+  const injuries = [flagged.length ? `Injured: ${flagged.join(', ')}` : '', String(input.injuries || '').trim()].filter(Boolean).join(' — ') || (isEn ? 'No injuries or special notes' : 'لا توجد إصابات أو ملاحظات خاصة');
 
   const prompt = isEn ? `
 You are a certified personal trainer and sports nutritionist. Design a complete, personalized workout and nutrition plan entirely in English for the following member:
 - Name: ${input.member_name || 'Member'}
 - Gender: ${genderLabel}
+- Age: ${input.age || 'Unspecified'}
+- Activity Level: ${input.activity_level || 'moderate'}
 - Weight: ${weight}
 - Height: ${height}
 - Primary Goal: ${goalLabel}
@@ -217,6 +357,8 @@ Strict requirements:
 أنت مدرب شخصي معتمد وخبير تغذية رياضية. قم بتصميم خطة تدريب وتغذية متكاملة ومخصصة باللغة العربية بالكامل للعضو التالي:
 - الاسم: ${input.member_name || 'العضو'}
 - الجنس: ${genderLabel}
+- العمر: ${input.age || 'غير محدد'}
+- مستوى النشاط: ${input.activity_level || 'moderate'}
 - الوزن: ${weight}
 - الطول: ${height}
 - الهدف الرئيسي: ${goalLabel}
@@ -231,22 +373,12 @@ Strict requirements:
 4. قدم في coach_notes نصائح تحفيزية وإرشادات سلامة عملية بالعربية.
   `.trim();
 
-  const response = await ai.models.generateContent({
-    model: MODEL_NAME,
-    contents: prompt,
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: PLAN_RESPONSE_SCHEMA,
-      temperature: 0.4,
-    },
+  const parsed = await callAiProvider({
+    prompt,
+    schema: PLAN_RESPONSE_SCHEMA,
+    schemaHint: PLAN_JSON_HINT,
+    temperature: 0.4,
   });
-
-  const text = response.text;
-  if (!text) {
-    throw new Error('EMPTY_AI_RESPONSE');
-  }
-
-  const parsed = parseAiJson(text);
   const summary = isEn
     ? `${goalLabel} · ${days} days · ${DIET_EN[input.diet_preference] ? input.diet_preference : 'standard'}`
     : `${goalLabel} · ${days} أيام · ${DIET_AR[input.diet_preference] ? input.diet_preference : 'standard'}`;
@@ -262,14 +394,6 @@ Strict requirements:
  * @param {object} input
  */
 async function adjustFitnessPlan({ member, progressLogs, previousPlan, lang = 'ar' }) {
-  const apiKey = getApiKey();
-  if (!apiKey) {
-    const err = new Error('GEMINI_API_KEY_MISSING');
-    err.code = 'GEMINI_API_KEY_MISSING';
-    throw err;
-  }
-
-  const ai = new GoogleGenAI({ apiKey });
   const isEn = lang === 'en';
 
   const goalLabel = isEn
@@ -318,23 +442,15 @@ ${logsText}
 3. قدّم 4 وجبات واضحة في diet_plan، ونصائح محددة في coach_notes تشرح سبب التعديل باللغة العربية.
   `.trim();
 
-  const response = await ai.models.generateContent({
-    model: MODEL_NAME,
-    contents: prompt,
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: PLAN_RESPONSE_SCHEMA,
-      temperature: 0.4,
-    },
+  const parsed = await callAiProvider({
+    prompt,
+    schema: PLAN_RESPONSE_SCHEMA,
+    schemaHint: PLAN_JSON_HINT,
+    temperature: 0.4,
   });
 
-  const text = response.text;
-  if (!text) {
-    throw new Error('EMPTY_AI_RESPONSE');
-  }
-
   return {
-    plan: parseAiJson(text),
+    plan: parsed,
     prompt_summary: isEn ? `AI Adjusted Plan · ${goalLabel}` : `تعديل ذكي للخطة · ${goalLabel}`,
   };
 }
@@ -364,14 +480,6 @@ const BUSINESS_INSIGHTS_SCHEMA = {
  * @param {object} stats
  */
 async function generateBusinessInsights(stats, lang = 'ar') {
-  const apiKey = getApiKey();
-  if (!apiKey) {
-    const err = new Error('GEMINI_API_KEY_MISSING');
-    err.code = 'GEMINI_API_KEY_MISSING';
-    throw err;
-  }
-
-  const ai = new GoogleGenAI({ apiKey });
   const isEn = lang === 'en';
   const topGoalLabel = isEn
     ? (GOAL_EN[stats.topGoal] || stats.topGoal || 'General Fitness')
@@ -408,25 +516,18 @@ Requirements:
 2. قدّم 3 توصيات عملية ومحددة باللغة العربية في recommendations (إدارة، تسويق، وزيادة الإيرادات أو استغلال أوقات الفراغ/الذروة).
   `.trim();
 
-  const response = await ai.models.generateContent({
-    model: MODEL_NAME,
-    contents: prompt,
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: BUSINESS_INSIGHTS_SCHEMA,
-      temperature: 0.4,
-    },
+  return await callAiProvider({
+    prompt,
+    schema: BUSINESS_INSIGHTS_SCHEMA,
+    schemaHint: INSIGHTS_JSON_HINT,
+    temperature: 0.4,
   });
-
-  const text = response.text;
-  if (!text) {
-    throw new Error('EMPTY_AI_RESPONSE');
-  }
-  return parseAiJson(text);
 }
 
 module.exports = {
   setSettingsDir,
+  getLegacyApiKey,
+  testConnection,
   getApiKeyStatus,
   setApiKey,
   generateFitnessPlan,

@@ -1,10 +1,11 @@
 // renderer/js/dashboard.js
 // Statistical Dashboard, Chart.js visualizations & Expiration Alert System
 
-import { showToast, renderAvatarHtml, unwrapIpc } from './app.js';
-import { isAdmin } from './auth.js';
+import { showToast, renderAvatarHtml, unwrapIpc, escapeHtml as escHtml, escAttr, localDateStr, openWhatsApp, describeAiError } from './app.js';
+import { getAuthUser, isAdmin } from './auth.js';
 import { t, getLang, getDateLocale, translatePlanName } from './i18n.js';
 import { svgIcon } from './icons.js';
+import { refreshInsights } from './insights.js';
 
 function getGoalLabels() {
   return {
@@ -17,11 +18,11 @@ function getGoalLabels() {
 }
 
 const GOAL_COLORS = [
-  'rgba(16, 185, 129, 0.88)',  // Athletic Emerald
+  'rgba(79, 154, 104, 0.88)',  // Gym green
   'rgba(228, 228, 231, 0.85)', // Zinc Silver
-  'rgba(99, 102, 241, 0.88)',  // Indigo
-  'rgba(245, 158, 11, 0.85)',  // Amber
-  'rgba(239, 68, 68, 0.85)',   // Red
+  'rgba(110, 157, 184, 0.88)', // Muted blue
+  'rgba(201, 154, 74, 0.85)',  // Amber
+  'rgba(198, 107, 102, 0.85)', // Muted red
 ];
 
 let _revenueChart    = null;
@@ -44,7 +45,7 @@ function getChartPalette() {
     gridColor:      isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(255, 255, 255, 0.06)',
     tooltipBg:      isLight ? 'rgba(255, 255, 255, 0.94)' : '#181A1F',
     tooltipTitle:   isLight ? '#0f172a' : '#F4F4F5',
-    tooltipBody:    isLight ? '#0284c7' : '#10B981',
+    tooltipBody:    isLight ? '#334155' : '#D4D4D4',
     tooltipGoal:    isLight ? '#334155' : '#E4E4E7',
     tooltipBorder:  isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.12)',
     doughnutBorder: isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(28, 31, 38, 0.9)',
@@ -54,7 +55,7 @@ function getChartPalette() {
 function updateChartsTheme() {
   const p = getChartPalette();
   const cs = getComputedStyle(document.documentElement);
-  const accent = cs.getPropertyValue('--accent-color').trim() || cs.getPropertyValue('--accent-cyan').trim() || '#10B981';
+  const accent = cs.getPropertyValue('--accent-color').trim() || '#4F9A68';
   const rgb = cs.getPropertyValue('--accent-rgb').trim() || '16, 185, 129';
   if (_revenueChart) {
     const opts = _revenueChart.options;
@@ -104,7 +105,7 @@ function updateChartsTheme() {
   }
 }
 
-// ─── Entry point ─────────────────────────────────────────────────────────────
+// Entry point
 function ensureDashboardBindings() {
   if (_boundEvents) return;
   bindAlertActions();
@@ -160,7 +161,7 @@ function bindFinancialExportBar() {
   const endInp = document.getElementById('export-end-date');
   const btn = document.getElementById('btn-export-financial-csv');
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = localDateStr();
   if (startInp && !startInp.value) startInp.value = `${today.slice(0, 7)}-01`;
   if (endInp && !endInp.value) endInp.value = today;
 
@@ -223,7 +224,8 @@ function bindKpiCardsNavigation() {
 }
 
 export async function refreshDashboard() {
-  if (!window.gymAPI) return;
+  if (!window.gymAPI || !getAuthUser()) return;
+  refreshInsights(); // independent: the main cards must not wait for it
 
   try {
     const [statsRes, alertRes, todayRes] = await Promise.all([
@@ -280,8 +282,9 @@ function renderLeaderboard(rows = []) {
       } else {
         showToast('error', t('toast_error'), t('toast_error'));
       }
-    } catch {
-      showToast('error', t('toast_error'), t('toast_error'));
+    } catch (err) {
+      const reasons = { ALREADY_REWARDED: 'msg_reward_already', NO_ACTIVE_SUB: 'msg_reward_no_sub' };
+      showToast('error', t('toast_warning'), t(reasons[err?.message] || 'toast_error'));
     } finally {
       btn.disabled = false;
     }
@@ -340,8 +343,8 @@ function renderWeeklyAttendanceChart(rows = []) {
       datasets: [{
         label: t('ds_visits'),
         data,
-        backgroundColor: 'rgba(16, 185, 129, 0.52)',
-        borderColor: '#10B981',
+        backgroundColor: 'rgba(79, 154, 104, 0.42)',
+        borderColor: '#5BAA72',
         borderWidth: 1.5,
         borderRadius: 8,
         maxBarThickness: 28,
@@ -360,7 +363,7 @@ function renderWeeklyAttendanceChart(rows = []) {
 }
 
 export async function refreshAnalytics() {
-  if (!window.gymAPI) return;
+  if (!window.gymAPI || !getAuthUser()) return;
 
   try {
     const admin = isAdmin();
@@ -381,6 +384,7 @@ export async function refreshAnalytics() {
     renderPeakHoursChart(unwrapIpc(peakRes, []));
     renderWeeklyAttendanceChart(widgets.weeklyAttendance || []);
     renderAnalyticsWidgets(widgets);
+    updateChartsTheme(); // apply the chosen accent to charts created just now
     renderLeaderboard(unwrapIpc(lbRes, []));
   } catch (err) {
     console.error('Failed to refresh analytics:', err);
@@ -421,7 +425,7 @@ function renderRecentCheckins(rows) {
     if (sessOn && r.sessions_total !== null && r.sessions_total !== undefined) {
       subPill = `<span class="badge badge-sessions">${r.sessions_remaining ?? 0}/${r.sessions_total}</span>`;
     } else if (r.days_remaining !== null && r.days_remaining !== undefined) {
-      subPill = `<span class="panel-chip num-ltr">${r.days_remaining}d</span>`;
+      subPill = `<span class="panel-chip ">${r.days_remaining} ${getLang() === 'en' ? 'd' : 'يوم'}</span>`;
     }
     return `
       <div class="dash-recent-row">
@@ -436,7 +440,7 @@ function renderRecentCheckins(rows) {
   }).join('');
 }
 
-// ─── Privacy Mode ────────────────────────────────────────────────────────────
+// Privacy Mode
 function updatePrivacyEyeUi() {
   const btn = document.getElementById('btn-privacy-eye');
   if (btn) {
@@ -455,14 +459,15 @@ function bindPrivacyToggle() {
     try { localStorage.setItem('smartgym-privacy', _privacyMasked ? '1' : '0'); } catch {}
     updatePrivacyEyeUi();
     if (_lastStats) renderKPIs(_lastStats);
+    window.dispatchEvent(new CustomEvent('privacy-changed'));
   });
   btn.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
   });
 }
 
-// ─── KPI Cards ───────────────────────────────────────────────────────────────
-function renderSparklineSvg(values, color, gradId) {
+// KPI Cards
+function renderSparklineSvg(values, color) {
   const arr = Array.isArray(values) && values.length >= 2 ? values.map((v) => Number(v || 0)) : [0, 0, 0, 0, 0, 0, 0];
   const w = 160;
   const h = 32;
@@ -476,16 +481,8 @@ function renderSparklineSvg(values, color, gradId) {
     return [Number(x.toFixed(1)), Number(y.toFixed(1))];
   });
   const lineD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join(' ');
-  const areaD = `${lineD} L${w},${h} L0,${h} Z`;
   return `
     <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" class="sparkline-svg" aria-hidden="true">
-      <defs>
-        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="${color}" stop-opacity="0.28"/>
-          <stop offset="100%" stop-color="${color}" stop-opacity="0"/>
-        </linearGradient>
-      </defs>
-      <path d="${areaD}" fill="url(#${gradId})"/>
       <path d="${lineD}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>
   `;
@@ -534,15 +531,15 @@ function renderKPIs(stats) {
   const sp = stats.sparklines || {};
   const setSpark = (id, vals, color) => {
     const el = document.getElementById(id);
-    if (el) el.innerHTML = renderSparklineSvg(vals, color, `grad-${id}`);
+    if (el) el.innerHTML = renderSparklineSvg(vals, color);
   };
-  setSpark('spark-members', sp.members, '#10B981');
-  setSpark('spark-revenue', _privacyMasked ? [0, 0, 0, 0, 0, 0, 0] : sp.revenue, '#10B981');
-  setSpark('spark-attendance', sp.checkins, '#818CF8');
-  setSpark('spark-expiring', sp.expiring, '#F59E0B');
+  setSpark('spark-members', sp.members, '#5BAA72');
+  setSpark('spark-revenue', _privacyMasked ? [0, 0, 0, 0, 0, 0, 0] : sp.revenue, '#58A88A');
+  setSpark('spark-attendance', sp.checkins, '#6E9DB8');
+  setSpark('spark-expiring', sp.expiring, '#C99A4A');
 }
 
-// ─── Chart 1: 6-Month Revenue (Subscriptions + POS Sales) ────────────────────
+// Chart 1: 6-Month Revenue (Subscriptions + POS Sales)
 function renderRevenueChart(rows) {
   const canvas = document.getElementById('chart-revenue');
   if (!canvas || typeof window.Chart === 'undefined') return;
@@ -562,13 +559,8 @@ function renderRevenueChart(rows) {
   }
 
   const ctx = canvas.getContext('2d');
-  const subGrad = ctx.createLinearGradient(0, 0, 0, 260);
-  subGrad.addColorStop(0, 'rgba(16, 185, 129, 0.55)');
-  subGrad.addColorStop(1, 'rgba(16, 185, 129, 0.08)');
-
-  const posGrad = ctx.createLinearGradient(0, 0, 0, 260);
-  posGrad.addColorStop(0, 'rgba(99, 102, 241, 0.55)');
-  posGrad.addColorStop(1, 'rgba(99, 102, 241, 0.08)');
+  const subGrad = 'rgba(79, 154, 104, .38)';
+  const posGrad = 'rgba(110, 157, 184, .34)';
 
   const p = getChartPalette();
 
@@ -581,7 +573,7 @@ function renderRevenueChart(rows) {
           label: t('ds_subs'),
           data: subData,
           backgroundColor: subGrad,
-          borderColor: '#22d3ee',
+          borderColor: '#5BAA72',
           borderWidth: 1.5,
           borderRadius: 8,
           borderSkipped: false,
@@ -591,7 +583,7 @@ function renderRevenueChart(rows) {
           label: t('ds_pos'),
           data: posData,
           backgroundColor: posGrad,
-          borderColor: '#a78bfa',
+          borderColor: '#6E9DB8',
           borderWidth: 1.5,
           borderRadius: 8,
           borderSkipped: false,
@@ -646,7 +638,7 @@ function renderRevenueChart(rows) {
   });
 }
 
-// ─── Chart 2: Member Goal Distribution (Doughnut) ────────────────────────────
+// Chart 2: Member Goal Distribution (Doughnut)
 function renderGoalsChart(rows) {
   const canvas = document.getElementById('chart-goals');
   const empty  = document.getElementById('goals-chart-empty');
@@ -728,7 +720,7 @@ function renderGoalsChart(rows) {
   });
 }
 
-// ─── Chart 3: Peak Hours Analytics (06:00 - 23:00) ───────────────────────────
+// Chart 3: Peak Hours Analytics (06:00 - 23:00)
 function renderPeakHoursChart(rows) {
   const canvas = document.getElementById('chart-peak-hours');
   if (!canvas || typeof window.Chart === 'undefined') return;
@@ -744,9 +736,7 @@ function renderPeakHoursChart(rows) {
   }
 
   const ctx = canvas.getContext('2d');
-  const grad = ctx.createLinearGradient(0, 0, 0, 220);
-  grad.addColorStop(0, 'rgba(16, 185, 129, 0.42)');
-  grad.addColorStop(1, 'rgba(16, 185, 129, 0.04)');
+  const grad = 'rgba(79, 154, 104, .22)';
 
   const p = getChartPalette();
 
@@ -758,13 +748,13 @@ function renderPeakHoursChart(rows) {
         {
           label: t('ds_visits'),
           data,
-          borderColor: '#10B981',
+          borderColor: '#5BAA72',
           backgroundColor: grad,
           borderWidth: 2.2,
           fill: true,
           tension: 0.38,
           pointRadius: 3,
-          pointBackgroundColor: '#22d3ee',
+          pointBackgroundColor: '#5BAA72',
         },
       ],
     },
@@ -805,7 +795,7 @@ function renderPeakHoursChart(rows) {
   });
 }
 
-// ─── AI Business Advisor ─────────────────────────────────────────────────────
+// AI Business Advisor
 function bindAiInsightsButton() {
   const btn = document.getElementById('btn-ai-insights');
   const body = document.getElementById('ai-insights-body');
@@ -817,17 +807,14 @@ function bindAiInsightsButton() {
       return;
     }
     btn.disabled = true;
-    btn.textContent = t('ai_advisor_analyzing');
+    const btnLabel = btn.querySelector('span') || btn;
+    btnLabel.textContent = t('ai_advisor_analyzing');
     body.innerHTML = `<div class="ai-insights-empty">${t('ai_advisor_loading')}</div>`;
 
     try {
       const res = await window.gymAPI.getAiInsights(getLang());
       if (!res?.success) {
-        if (res?.error === 'GEMINI_API_KEY_MISSING') {
-          showToast('error', t('toast_error'), 'API Key Missing');
-        } else {
-          showToast('error', t('toast_error'), res?.error || t('ai_advisor_fail'));
-        }
+        showToast('error', t('toast_error'), describeAiError(res?.error));
         body.innerHTML = `<div class="ai-insights-empty">${t('ai_advisor_fail')}</div>`;
         return;
       }
@@ -850,12 +837,12 @@ function bindAiInsightsButton() {
       showToast('error', t('toast_error'), t('ai_advisor_fail'));
     } finally {
       btn.disabled = false;
-      btn.textContent = t('ai_advisor_btn');
+      btnLabel.textContent = t('ai_advisor_btn');
     }
   });
 }
 
-// ─── Expiration Alerts Panel ─────────────────────────────────────────────────
+// Expiration Alerts Panel
 function renderExpirationAlerts(alerts) {
   const listEl  = document.getElementById('expiry-alerts-list');
   const countEl = document.getElementById('expiry-alerts-count');
@@ -900,9 +887,10 @@ function renderExpirationAlerts(alerts) {
             class="glass-btn glass-btn-xs btn-alert-whatsapp"
             type="button"
             data-name="${escAttr(item.full_name)}"
+            data-phone="${escAttr(item.phone || '')}"
             data-days="${item.days_remaining}"
             data-end="${escAttr(item.end_date)}"
-            title="${isEn ? 'Copy WhatsApp Reminder' : 'نسخ تذكير واتساب'}"
+            title="${isEn ? 'Send WhatsApp Reminder' : 'إرسال تذكير واتساب'}"
           >
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
             <span>${isEn ? 'WhatsApp' : 'واتساب'}</span>
@@ -944,17 +932,21 @@ function bindAlertActions() {
       const name = waBtn.dataset.name;
       const days = Number(waBtn.dataset.days);
       const end  = waBtn.dataset.end;
-      const msg  = days < 0
+      const isEn = getLang() === 'en';
+      const msg  = isEn
+        ? `Hello ${name}, ${days < 0 ? `your gym membership ended on ${end}` : `your gym membership ends ${days === 0 ? 'today' : `in ${days} day(s)`} (${end})`}. We would love to see you renew and keep going! 💪`
+        : days < 0
         ? `السلام عليكم ${name}، نود تذكيركم بأن اشتراككم في النادي الرياضي قد انتهى بتاريخ ${end}. يسعدنا تجديد اشتراككم للاستمرار معنا في تحقيق أهدافكم الرياضية! 💪`
         : `السلام عليكم ${name}، نود تذكيركم بأن اشتراككم في النادي الرياضي سينتهي قريباً (${days === 0 ? 'اليوم' : `خلال ${days} أيام`} - ${end}). يسعدنا تواصلكم لتجديد الاشتراك! 💪`;
 
-      await window.gymAPI.copyToClipboard(msg);
+      try { await window.gymAPI.copyToClipboard(msg); } catch {}
+      if (waBtn.dataset.phone) openWhatsApp(waBtn.dataset.phone, msg);
       showToast('success', t('msg_copied_title'), t('msg_wa_copied', { name }));
     }
   });
 }
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
+// Helpers
 function buildLast6Months() {
   const result = [];
   const now    = new Date();
@@ -969,14 +961,4 @@ function buildLast6Months() {
 function formatMonthLabel(ym) {
   const [y, m] = ym.split('-').map(Number);
   return new Date(y, m - 1, 1).toLocaleDateString(getDateLocale(), { month: 'short', year: '2-digit' });
-}
-
-function escHtml(v) {
-  return String(v ?? '').replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
-}
-
-function escAttr(v) {
-  return String(v ?? '').replace(/"/g, '&quot;');
 }

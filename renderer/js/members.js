@@ -1,6 +1,6 @@
 // renderer/js/members.js
 // Full CRUD module for Gym Members with Webcam Capture & Photo Upload
-import { openModal, closeModal, showToast, confirmDialog, renderAvatarHtml, unwrapIpc } from './app.js';
+import { openModal, closeModal, showToast, confirmDialog, renderAvatarHtml, unwrapIpc, escapeHtml as escHtml, escAttr as esc, localDateStr, openWhatsApp, describeAiError } from './app.js';
 import { processCheckin } from './attendance.js';
 import { isAdmin } from './auth.js';
 import { t, getLang } from './i18n.js';
@@ -16,6 +16,8 @@ let _membersSearch = '';
 let _membersTotal = 0;
 let _membersSortBy = 'join_date';
 let _membersSortDir = 'desc';
+let _membersStatus = 'all';
+let _membersRequest = 0;
 
 function getGoalsMap() {
   return {
@@ -34,7 +36,7 @@ let _toolbarBound = false;
 let _rowsBound    = false;
 let _activeStream = null;
 
-// ─── Entry point ─────────────────────────────────────────────────────────────
+// Entry point
 export async function initMembers() {
   if (!_toolbarBound) {
     bindToolbar();
@@ -53,24 +55,31 @@ export async function initMembers() {
   await loadMembers();
 }
 
-// ─── Load & render ───────────────────────────────────────────────────────────
+// Load & render
 async function loadMembers(query = _membersSearch, resetPage = false) {
   _membersSearch = String(query ?? '');
   if (resetPage) _membersPage = 1;
   setLoading(true);
+  const request = ++_membersRequest;
   try {
     const res = unwrapIpc(await window.gymAPI.getMembersPaginated({
       page: _membersPage,
       pageSize: _membersPageSize,
       search: _membersSearch,
-      statusFilter: 'all',
+      statusFilter: _membersStatus,
       sortBy: _membersSortBy,
       sortDir: _membersSortDir,
     }), { rows: [], total: 0, page: 1, pageSize: _membersPageSize });
 
+    if (request !== _membersRequest) return; // a newer search is on its way
     const rows = Array.isArray(res?.rows) ? res.rows : [];
     _membersTotal = Number(res?.total || 0);
     _membersPage = Number(res?.page || 1);
+    if (!rows.length && _membersTotal > 0 && _membersPage > 1) {
+      // The last row of the last page was removed: step back to the new last page.
+      _membersPage = Math.ceil(_membersTotal / _membersPageSize);
+      return await loadMembers(_membersSearch);
+    }
     renderMembers(rows);
     renderPaginationBar({
       containerId: 'members-pagination',
@@ -91,7 +100,7 @@ async function loadMembers(query = _membersSearch, resetPage = false) {
   } catch (e) {
     showToast('error', t('toast_error'), t('toast_error'));
   } finally {
-    setLoading(false);
+    if (request === _membersRequest) setLoading(false);
   }
 }
 
@@ -102,6 +111,9 @@ function renderMembers(members) {
 
   tbody.innerHTML = '';
   if (!members.length) {
+    const filtered = Boolean(_membersSearch) || _membersStatus !== 'all';
+    empty.querySelector('h4').textContent = t(filtered ? 'members_no_match_title' : 'members_empty_title');
+    empty.querySelector('p').textContent = t(filtered ? 'members_no_match_sub' : 'members_empty_sub');
     empty.classList.remove('hidden');
     return;
   }
@@ -111,7 +123,10 @@ function renderMembers(members) {
   const GENDERS = getGendersMap();
   const sessionTrackingOn = window.__gymSettings?.enable_session_tracking === '1';
   members.forEach((m) => {
-    const statusInfo = subStatusBadge(m.subscription_status, m.days_remaining);
+    const statusInfo = subStatusBadge(m.subscription_status, m.days_remaining, m.sub_start_date);
+    const debtPill = Number(m.sub_amount_due || 0) > 0
+      ? `<div style="margin-top:4px;"><span class="badge badge-debt">${t('lbl_debt')} ${Number(m.sub_amount_due).toLocaleString('en-US')} DZD</span></div>`
+      : '';
     const sessionsPill = (sessionTrackingOn && m.sub_sessions_total !== null && m.sub_sessions_total !== undefined && m.subscription_status !== 'none')
       ? `<div style="margin-top:4px;"><span class="badge badge-sessions ${Number(m.sub_sessions_remaining || 0) <= 0 ? 'sessions-zero' : ''}">${t('sessions_remaining_pill', { rem: m.sub_sessions_remaining ?? 0, total: m.sub_sessions_total })}</span></div>`
       : '';
@@ -130,7 +145,7 @@ function renderMembers(members) {
       <td>${m.phone ? escHtml(m.phone) : '<span class="text-muted">—</span>'}</td>
       <td>${GENDERS[m.gender] || '<span class="text-muted">—</span>'}</td>
       <td>${GOALS[m.goal] || '<span class="text-muted">—</span>'}</td>
-      <td>${statusInfo}${sessionsPill}</td>
+      <td>${statusInfo}${sessionsPill}${debtPill}</td>
       <td>
         <div class="row-actions">
           <button class="glass-btn glass-btn-xs btn-manual-checkin-row" data-barcode="${esc(m.barcode)}" title="${t('btn_manual_checkin_row')}">
@@ -142,11 +157,11 @@ function renderMembers(members) {
           <button class="glass-btn glass-btn-xs btn-add-sub" data-id="${m.id}" data-name="${esc(m.full_name)}" title="${t('btn_sub')}">
             ${t('btn_sub')}
           </button>
-          <button class="glass-btn glass-btn-xs btn-edit-member" data-id="${m.id}" title="تعديل">
+          <button class="glass-btn glass-btn-xs btn-edit-member" data-id="${m.id}" title="${t('btn_edit')}" aria-label="${t('btn_edit')}">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
           </button>
           ${isAdmin() ? `
-            <button class="glass-btn glass-btn-xs btn-danger btn-delete-member" data-id="${m.id}" data-name="${esc(m.full_name)}" title="حذف">
+            <button class="glass-btn glass-btn-xs btn-danger btn-delete-member" data-id="${m.id}" data-name="${esc(m.full_name)}" title="${t('btn_delete')}" aria-label="${t('btn_delete')}">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
             </button>
           ` : ''}
@@ -159,7 +174,7 @@ function renderMembers(members) {
   });
 }
 
-// ─── Toolbar ─────────────────────────────────────────────────────────────────
+// Toolbar
 function syncMembersSortDirBtn() {
   const dirBtn = document.getElementById('members-sort-dir');
   if (!dirBtn) return;
@@ -180,6 +195,14 @@ function bindToolbar() {
       _searchTimer = setTimeout(() => loadMembers(searchInput.value.trim(), true), 120);
     });
   }
+
+  document.querySelectorAll('.members-filter-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.members-filter-tab').forEach((b) => b.classList.toggle('active', b === tab));
+      _membersStatus = tab.dataset.status || 'all';
+      loadMembers(_membersSearch, true);
+    });
+  });
 
   if (sortSelect) {
     sortSelect.addEventListener('change', () => {
@@ -206,7 +229,7 @@ function bindToolbar() {
   }
 }
 
-// ─── Row action delegation ───────────────────────────────────────────────────
+// Row action delegation
 function bindRowActions() {
   const tbody = document.getElementById('members-tbody');
   if (!tbody) return;
@@ -244,7 +267,7 @@ function bindRowActions() {
         if (res?.changes > 0) {
           showToast('success', t('toast_deleted'), t('msg_member_deleted', { name }));
           await loadMembers(document.getElementById('members-search-input')?.value || '');
-      window.dispatchEvent(new CustomEvent('dashboard-refresh-needed'));
+          window.dispatchEvent(new CustomEvent('dashboard-refresh-needed'));
         }
       } catch {
         showToast('error', t('toast_error'), t('toast_error'));
@@ -260,7 +283,7 @@ function bindRowActions() {
   });
 }
 
-// ─── Camera Helpers ──────────────────────────────────────────────────────────
+// Camera Helpers
 function stopCameraStream() {
   if (_activeStream) {
     _activeStream.getTracks().forEach((track) => track.stop());
@@ -286,7 +309,7 @@ function cropSourceTo300Jpeg(source, srcWidth, srcHeight) {
   return canvas.toDataURL('image/jpeg', 0.85);
 }
 
-// ─── Add / Edit Modal ────────────────────────────────────────────────────────
+// Add / Edit Modal
 export function openMemberModal(member = null) {
   const isEdit = !!member;
   const title  = isEdit ? t('modal_edit_member') : t('modal_add_member');
@@ -492,11 +515,11 @@ export function openMemberModal(member = null) {
       if (pendingPhotoDataUrl) {
         const photoRes = await window.gymAPI.saveMemberPhoto({
           dataUrl: pendingPhotoDataUrl,
-          oldPhotoPath: member?.photo_path || null,
         });
-        if (photoRes?.photo_path) {
-          finalPhotoPath = photoRes.photo_path;
-        }
+        finalPhotoPath = unwrapIpc(photoRes, {}).photo_path || currentPhotoPath;
+        // Saved once: a retry after e.g. a duplicate barcode reuses the same file.
+        currentPhotoPath = finalPhotoPath;
+        pendingPhotoDataUrl = null;
       }
 
       const parsedAge = data.age ? parseInt(data.age, 10) : null;
@@ -538,8 +561,10 @@ export function openMemberModal(member = null) {
   });
 }
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-function subStatusBadge(status, days) {
+// Helpers
+function subStatusBadge(status, days, startDate) {
+  if (status === 'scheduled') return `<span class="badge badge-info">${t('status_scheduled', { date: startDate || '' })}</span>`;
+  if (status === 'expiring' && Number(days) === 0) return `<span class="badge badge-warning">${t('status_expires_today')}</span>`;
   if (status === 'frozen')   return `<span class="badge badge-frozen">${svgIcon('snowflake', 12)} ${t('status_frozen')}</span>`;
   if (status === 'active')   return `<span class="badge badge-active">${t('status_active_days', { days })}</span>`;
   if (status === 'expiring') return `<span class="badge badge-warning">${t('status_expiring_days', { days })}</span>`;
@@ -550,19 +575,12 @@ function subStatusBadge(status, days) {
 const AVATAR_COLORS = ['cyan', 'blue', 'violet', 'emerald'];
 function avatarColor(id) { return AVATAR_COLORS[id % AVATAR_COLORS.length]; }
 
-function esc(val) { return val ? String(val).replace(/"/g, '&quot;') : ''; }
-function escHtml(v) {
-  return String(v ?? '').replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
-}
-
 function setLoading(on) {
   document.getElementById('members-loading')?.classList.toggle('hidden', !on);
   document.getElementById('members-table')  ?.classList.toggle('hidden', on);
 }
 
-// ─── Member Details: Body Progress Tracker & AI Adjust Plan ──────────────────
+// Member Details: Body Progress Tracker & AI Adjust Plan
 let _progressChart = null;
 
 export async function openMemberDetailsModal(member) {
@@ -574,7 +592,7 @@ export async function openMemberDetailsModal(member) {
     return;
   }
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = localDateStr();
 
   const html = `
     <div class="member-details-modal">
@@ -587,7 +605,7 @@ export async function openMemberDetailsModal(member) {
               ${getGoalsMap()[member.goal] || t('goal_general_fitness')} · ${t('ai_weight')}: <strong>${member.weight_kg || '—'}</strong>
             </div>
             <div style="margin-top:6px;">
-              ${subStatusBadge(member.subscription_status, member.days_remaining)}
+              ${subStatusBadge(member.subscription_status, member.days_remaining, member.sub_start_date)}
               ${Number(member.sub_amount_due || 0) > 0 ? `<span class="badge badge-debt">${t('lbl_debt')} ${Number(member.sub_amount_due).toLocaleString('en-US')} DZD</span>` : ''}
             </div>
           </div>
@@ -607,7 +625,7 @@ export async function openMemberDetailsModal(member) {
         <div class="panel-header" style="margin-bottom:8px;">
           <h4 class="panel-title">${t('progress_title')}</h4>
           <button type="button" class="glass-btn glass-btn-xs glass-btn-ai" id="btn-ai-adjust-plan">
-            ${svgIcon('sparkles', 13)} AI Adjust Plan
+            ${svgIcon('sparkles', 13)} ${t('btn_ai_adjust')}
           </button>
         </div>
 
@@ -654,8 +672,8 @@ export async function openMemberDetailsModal(member) {
       listEl.innerHTML = rows.slice().reverse().map((r) => `
         <div class="progress-log-row">
           <span class="mono text-muted">${escHtml(r.log_date)}</span>
-          <strong>${r.weight_kg} كغ</strong>
-          <span class="text-muted">${r.body_fat_pct ? `${r.body_fat_pct}% دهون` : '—'}</span>
+          <strong>${r.weight_kg} ${t('unit_kg')}</strong>
+          <span class="text-muted">${r.body_fat_pct ? `${r.body_fat_pct}% ${t('lbl_fat_short')}` : '—'}</span>
           <span class="text-muted" style="flex:1">${escHtml(r.notes || '')}</span>
           <button type="button" class="glass-btn glass-btn-xs btn-danger btn-del-progress" data-id="${r.id}">×</button>
         </div>
@@ -664,19 +682,22 @@ export async function openMemberDetailsModal(member) {
 
     if (canvas && rows.length && typeof window.Chart !== 'undefined') {
       if (_progressChart) { _progressChart.destroy(); _progressChart = null; }
+      const css = getComputedStyle(document.documentElement);
+      const accent = css.getPropertyValue('--accent-color').trim() || '#4F9A68';
+      const accentRgb = css.getPropertyValue('--accent-rgb').trim() || '79, 154, 104';
       _progressChart = new window.Chart(canvas.getContext('2d'), {
         type: 'line',
         data: {
           labels: rows.map((r) => r.log_date),
           datasets: [{
-            label: 'الوزن (كغ)',
+            label: t('ai_weight'),
             data: rows.map((r) => r.weight_kg),
-            borderColor: '#22d3ee',
-            backgroundColor: 'rgba(34, 211, 238, 0.16)',
+            borderColor: accent,
+            backgroundColor: `rgba(${accentRgb}, 0.16)`,
             fill: true,
             tension: 0.35,
             pointRadius: 4,
-            pointBackgroundColor: '#22d3ee',
+            pointBackgroundColor: accent,
           }],
         },
         options: {
@@ -756,16 +777,19 @@ export async function openMemberDetailsModal(member) {
       if (res?.success) {
         showToast('success', t('toast_updated'), t('msg_ai_adjusted', { cal: res.plan.calories_target }));
       } else {
-        showToast('error', t('toast_error'), res?.error || t('toast_error'));
+        const noPlan = res?.error && !/^(AI_|GEMINI_|EMPTY_|\{)/.test(res.error) && /[\u0600-\u06FF]/.test(res.error);
+        showToast('error', t('toast_error'), noPlan ? res.error : describeAiError(res?.error));
       }
+    } catch {
+      showToast('error', t('toast_error'), t('toast_error'));
     } finally {
       btn.disabled = false;
-      btn.innerHTML = `${svgIcon('sparkles', 13)} AI Adjust Plan`;
+      btn.innerHTML = `${svgIcon('sparkles', 13)} ${t('btn_ai_adjust')}`;
     }
   });
 }
 
-// ─── Apple-Wallet-Style Digital QR Pass ──────────────────────────────────────
+// Apple-Wallet-Style Digital QR Pass
 function openDigitalQrPassModal(member) {
   const gymName = window.__gymSettings?.gym_name || 'Smart Gym';
   const gymLogo = window.__gymSettings?.gym_logo || '';
@@ -816,7 +840,7 @@ function openDigitalQrPassModal(member) {
     ctx.lineWidth = 2;
     ctx.strokeRect(12, 12, out.width - 24, out.height - 24);
 
-    ctx.fillStyle = '#10B981';
+    ctx.fillStyle = '#5BAA72';
     ctx.font = 'bold 20px Cairo, sans-serif';
     ctx.fillText(gymName, 32, 54);
 
@@ -847,9 +871,6 @@ function openDigitalQrPassModal(member) {
   });
 
   document.getElementById('btn-wa-qr-pass')?.addEventListener('click', () => {
-    const cleanPhone = String(member.phone || '').replace(/[^\d+]/g, '');
-    const text = encodeURIComponent(`${gymName}\n${member.full_name}\nID: ${member.barcode}\nEXP: ${expiry}`);
-    const url = cleanPhone ? `https://wa.me/${cleanPhone}?text=${text}` : `https://wa.me/?text=${text}`;
-    window.open(url, '_blank');
+    openWhatsApp(member.phone, `${gymName}\n${member.full_name}\nID: ${member.barcode}\nEXP: ${expiry}`);
   });
 }

@@ -21,7 +21,11 @@
       "!gym.db*",
       "!settings.json",
       "!.env",
-      "!dist/**"
+      "!dist/**",
+      "!**/*.mp4",
+      "!docs/**",
+      "!scripts/**",
+      "!.*/**"
     ],
     "win": {
       "target": [
